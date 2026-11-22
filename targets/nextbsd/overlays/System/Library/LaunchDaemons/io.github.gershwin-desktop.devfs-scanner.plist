@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  USB device nodes for SANE. The kernel creates /dev/usb/B.A.E as
+  root:operator 0600, so scanners (libusb opens /dev/ugenB.A -> usb/B.A.0)
+  only work as root. NextBSD has no rc.d/devfs to load /etc/devfs.rules, so
+  this job defines the same ruleset as the FreeBSD image (gershwin_scanner,
+  number 20) and makes it the ruleset of /dev: applyset fixes the nodes that
+  exist now, and the mount's ruleset covers devices plugged in later.
+  saned is the sane-backends package's group. devfs rules match names, not
+  device classes, so this covers every USB device no kernel driver claimed.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.github.gershwin-desktop.devfs-scanner</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>grep -q '^saned:' /etc/group || { echo 'devfs-scanner: group saned missing (sane-backends not installed)' >&amp;2; exit 1; }
+/sbin/devfs rule -s 20 delset &amp;&amp;
+/sbin/devfs rule -s 20 add path 'usb/*' mode 0660 group saned &amp;&amp;
+/sbin/devfs rule -s 20 add path 'ugen*' mode 0660 group saned &amp;&amp;
+/sbin/devfs -m /dev ruleset 20 &amp;&amp;
+/sbin/devfs -m /dev rule -s 20 applyset</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+</dict>
+</plist>

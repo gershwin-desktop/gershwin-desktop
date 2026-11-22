@@ -270,7 +270,9 @@ ntpd_flags="-g"
 kld_list="linux linux64 cuse fusefs hgame"
 linux_enable="YES"
 devfs_enable="YES"
-devfs_system_ruleset="system"
+# gershwin_scanner (devfs.rules.extra) gives the USB nodes to group saned so
+# SANE can open scanners as the desktop user
+devfs_system_ruleset="gershwin_scanner"
 moused_enable="YES"
 dbus_enable="YES"
 loginwindow_enable="YES"

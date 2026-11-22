@@ -78,6 +78,7 @@ pixman
 pkg
 png
 portaudio
+sane-backends
 squashfs-tools-ng
 sudo
 tiff
