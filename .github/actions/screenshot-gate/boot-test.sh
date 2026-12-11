@@ -1,10 +1,11 @@
 #!/bin/sh
 # boot-test.sh — wait for the live ISO to reach a graphical screen (the
-# loginwindow greeter), driven entirely from OUTSIDE the guest.
+# loginwindow greeter, or the desktop itself where LoginWindow logs in
+# automatically), driven entirely from OUTSIDE the guest.
 #
 # Streams the guest serial console live (so the CI log shows boot progress and
 # you can see it isn't hanging) and polls the VGA framebuffer through the QEMU
-# monitor: a text console has very few distinct colors, a painted GUI greeter
+# monitor: a text console has very few distinct colors, a painted GUI screen
 # has many. Passes when the framebuffer goes graphical; fails after a bounded wait.
 set -u
 
@@ -25,7 +26,7 @@ tail -n +1 -f "$SERIAL" 2>/dev/null | sed 's/^/[serial] /' &
 TAILPID=$!
 trap 'kill "$TAILPID" 2>/dev/null' EXIT INT TERM
 
-echo "[boot-test] waiting for a graphical greeter (<= ${DEADLINE_SECS}s)"
+echo "[boot-test] waiting for a graphical screen, greeter or desktop (<= ${DEADLINE_SECS}s)"
 END=$(( $(date +%s) + DEADLINE_SECS ))
 i=0
 while [ "$(date +%s)" -lt "$END" ]; do
@@ -36,7 +37,7 @@ while [ "$(date +%s)" -lt "$END" ]; do
     c=$(colors "$f")
     echo "[boot-test] frame $i: ${c} colors"
     if [ "$c" -gt "$COLOR_THRESHOLD" ] 2>/dev/null; then
-        echo "[boot-test] PASS: graphical screen detected (${c} colors) — greeter is up"
+        echo "[boot-test] PASS: graphical screen detected (${c} colors) - greeter or desktop is up"
         cp "$f" tests/greeter.ppm 2>/dev/null || true
         exit 0
     fi
