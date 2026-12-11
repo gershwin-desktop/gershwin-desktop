@@ -252,7 +252,10 @@ install_gershwin_software() {
 configure_system() {
     log "Applying system configurations..."
 
-    # Services
+    # Services. Every word below goes to sysrc as one setting, so the list
+    # takes no comments. devfs_system_ruleset: gershwin_scanner
+    # (devfs.rules.extra) gives the USB nodes to group saned so SANE can
+    # open scanners as the desktop user.
     cat <<EFS | xargs -n1 chroot "${RELEASE_DIR}" sysrc
 hostname="gershwin"
 zfs_enable="YES"
@@ -270,8 +273,6 @@ ntpd_flags="-g"
 kld_list="linux linux64 cuse fusefs hgame"
 linux_enable="YES"
 devfs_enable="YES"
-# gershwin_scanner (devfs.rules.extra) gives the USB nodes to group saned so
-# SANE can open scanners as the desktop user
 devfs_system_ruleset="gershwin_scanner"
 moused_enable="YES"
 dbus_enable="YES"
