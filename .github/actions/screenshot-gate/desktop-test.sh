@@ -132,8 +132,11 @@ while [ "$(date +%s)" -lt "$END" ]; do
     { [ "$d" -eq 1 ] && [ "$w" -eq 1 ]; } && { up=1; break; }
     # If the greeter's own controls are still on screen, the first login attempt
     # didn't take — re-submit admin. Guarded on greeter text so it NEVER fires on
-    # a desktop that's merely still rendering (that shows no such labels).
-    if has 'Log[[:space:]]*In|Shut[[:space:]]*Down|Username|Restart' "$text"; then
+    # a desktop that's merely still rendering (that shows no such labels), and on
+    # the Workspace menu bar being absent: a dialog on the desktop can carry
+    # greeter-like words (e.g. "Critical Error in LoginWindow"), and typing into
+    # the desktop selects the System Disk icon, whose label then no longer OCRs.
+    if [ "$w" -eq 0 ] && has 'Log[[:space:]]+In([^[:alpha:]]|$)|Shut[[:space:]]*Down|Username|Restart' "$text"; then
         echo "[desktop-test]   greeter still up — re-attempting admin login"
         relogin
     fi

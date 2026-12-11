@@ -22,6 +22,20 @@ type_str() {
 }
 
 mon "screendump tests/before-login.ppm"
+sleep 1
+# A flavor that logs in automatically, or is simply fast, is already on the
+# desktop here. Keystrokes typed into the desktop select the icon whose name
+# matches them, and the selected "System Disk" label no longer OCRs, so the
+# desktop gate then fails on a healthy desktop. The Workspace menu bar only
+# exists once the session runs, so its presence means there is nothing to log
+# into.
+if command -v tesseract >/dev/null 2>&1 \
+   && { magick tests/before-login.ppm -resize 200% tests/before-login.png 2>/dev/null \
+        || convert tests/before-login.ppm -resize 200% tests/before-login.png 2>/dev/null; } \
+   && tesseract tests/before-login.png - 2>/dev/null | grep -q 'Workspace'; then
+    echo "[loginwindow-test] desktop already up (Workspace menu bar) - not typing"
+    exit 0
+fi
 echo "[loginwindow-test] typing admin / <empty password>"
 
 # Username field (greeter typically focuses it first).
