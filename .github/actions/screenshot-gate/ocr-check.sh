@@ -11,10 +11,12 @@
 f="$1"; d=$(dirname "$f")
 ocr()        { magick "$f" -resize 200% "$d/_full.png" 2>/dev/null; tesseract "$d/_full.png" - 2>/dev/null | tr -d '\r'; }
 ocr_corner() { magick "$f" -gravity NorthEast -crop 42%x24%+0+0 +repage -colorspace Gray -resize 400% "$d/_ne.png" 2>/dev/null; tesseract "$d/_ne.png" - 2>/dev/null | tr -d '\r'; }
-full=$(ocr); corner=$(ocr_corner)
+ocr_menubar() { magick "$f" -gravity NorthWest -crop 50%x24+0+0 +repage -colorspace Gray -resize 400% "$d/_mb.png" 2>/dev/null; tesseract "$d/_mb.png" - --psm 7 2>/dev/null | tr -d '\r'; }
+full=$(ocr); corner=$(ocr_corner); menubar=$(ocr_menubar)
 chk() { printf '  %-22s' "$2:"; printf '%s' "$3" | grep -qiE "$1" && echo "detected" || echo "MISSING"; }
 echo "frame: $f"
 chk 'System[[:space:]]*Disk'                    "System Disk (corner)" "$corner"
-chk 'Workspace'                                 "Workspace (full)"     "$full"
+chk 'W?orkspace'                                "Workspace (full)"     "$full"
+chk 'Workspace'                                 "Workspace (menu bar)" "$menubar"
 chk 'About[[:space:]]*This[[:space:]]*Computer' "About This Computer"  "$full"
 chk 'command to execute|Type the command'       "Run dialog"           "$full"
