@@ -531,15 +531,38 @@ case " $* " in *" -s "*) VERBOSE=1 ;; esac
 vlog() { [ -n "$VERBOSE" ] && echo "[init] $*"; return 0; }
 vlog "Gershwin/NextBSD live root: assembling overlay"
 
-n=0
-while [ ! -e /dev/iso9660/GERSHWIN ] && [ ! -e /dev/cd0 ] && [ "$n" -lt 10 ]; do n=$((n + 1)); sleep 1; done
-for dev in /dev/iso9660/GERSHWIN /dev/cd0 /dev/cd1; do
-	[ -e "$dev" ] || continue
-	if mount -t cd9660 -o ro "$dev" /media 2>&1; then
-		vlog "media mounted from $dev"; break
-	fi
+# Boot media: the cd9660 volume labelled GERSHWIN (mkisoimages.sh -b GERSHWIN),
+# whatever it is on -- a burned disc (cd0, cd1, ...) or the image written to a
+# USB stick (da0). GEOM_LABEL names it the same either way, so never try a
+# bare cdN: an optical drive that attaches before the boot stick, empty or
+# holding some other disc, is not the boot medium (nextbsd/nextbsd#381). The
+# mfsroot is the root file system, so mountroot never waited for USB or CAM to
+# find disks: wait here, retrying until the label's volume mounts and holds
+# rootfs.uzip.
+MEDIA=/dev/iso9660/GERSHWIN
+MEDIA_WAIT=60
+find_media() {
+	n=0
+	while :; do
+		if [ -e "$MEDIA" ] && mount -t cd9660 -o ro "$MEDIA" /media 2>/dev/null; then
+			[ -e /media/rootfs.uzip ] && return 0
+			umount /media 2>/dev/null
+		fi
+		n=$((n + 1))
+		[ "$n" -ge "$MEDIA_WAIT" ] && return 1
+		sleep 1
+	done
+}
+# Without it there is no system to start: say so and hold a shell here, on
+# the console, instead of going on into an empty root and panicking with
+# "Going nowhere without my init!". Exiting the shell looks again.
+until find_media; do
+	echo "[init] Gershwin install media not found: no cd9660 volume labelled GERSHWIN with rootfs.uzip on it."
+	echo "[init] labels: $(ls /dev/iso9660 2>/dev/null) | disks: $(sysctl -n kern.disks 2>/dev/null)"
+	echo "[init] Connect the Gershwin media, then exit this shell (^D) to look again."
+	/bin/sh </dev/console >/dev/console 2>&1
 done
-if [ -e /media/rootfs.uzip ]; then vlog "media: /media/rootfs.uzip"; else echo "[init] media: rootfs.uzip-MISSING"; fi
+vlog "media mounted from $MEDIA; disks: $(sysctl -n kern.disks 2>/dev/null)"
 
 mdconfig -a -t vnode -f /media/rootfs.uzip -u 1
 n=0
