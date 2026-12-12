@@ -57,7 +57,19 @@ ocr_corner() {   # OCR just the top-right corner where the "System Disk" volume
       || convert "$1" -gravity NorthEast -crop 42%x14%+0+28 +repage -colorspace Gray -resize 400% "$1.ne.png" 2>/dev/null || return 1
     tesseract "$1.ne.png" - --psm 6 2>/dev/null | tr -d '\r'
 }
+ocr_menubar() {   # OCR just the left half of the menu bar ("⌘ Workspace File
+    # Edit ..."). The full-frame pass reads it as "orkspace" on some frames: the
+    # "W" sits against the ⌘ glyph and is lost depending on how tesseract splits
+    # the rest of the frame. Cropped, greyscaled and upscaled, it reads cleanly.
+    command -v tesseract >/dev/null 2>&1 || return 1
+    magick "$1" -gravity NorthWest -crop 50%x24+0+0 +repage -colorspace Gray -resize 400% "$1.mb.png" 2>/dev/null \
+      || convert "$1" -gravity NorthWest -crop 50%x24+0+0 +repage -colorspace Gray -resize 400% "$1.mb.png" 2>/dev/null || return 1
+    tesseract "$1.mb.png" - --psm 7 2>/dev/null | tr -d '\r'
+}
 has() { printf '%s' "$2" | grep -qiE "$1"; }             # has REGEX TEXT
+# has_menubar FRAME FULLTEXT: the Workspace menu bar is up. "orkspace" also
+# counts on the full frame (see ocr_menubar); the crop is the fallback.
+has_menubar() { has 'W?orkspace' "$2" || has 'Workspace' "$(ocr_menubar "$1")"; }
 type_str() {
     s=$1
     while [ -n "$s" ]; do
@@ -124,10 +136,10 @@ while [ "$(date +%s)" -lt "$END" ]; do
     i=$((i + 1)); f="tests/desk-$(printf '%03d' "$i").ppm"; dump "$f"
     [ -s "$f" ] || { sleep 3; continue; }
     text=$(ocr "$f"); corner=$(ocr_corner "$f"); d=0; w=0
-    # "Workspace" is menu-bar text -> full-frame OCR; "System Disk" is the small
-    # top-right icon label -> corner OCR (full frame can't read it).
+    # "Workspace" is menu-bar text -> full frame, then a menu-bar crop; "System
+    # Disk" is the small top-right icon label -> corner OCR (full frame can't read it).
     { has 'System[[:space:]]*Disk' "$corner" || has 'System[[:space:]]*Disk' "$text"; } && d=1
-    has 'Workspace' "$text" && w=1
+    has_menubar "$f" "$text" && w=1
     echo "[desktop-test]   frame $i: System Disk=$d Workspace=$w"
     { [ "$d" -eq 1 ] && [ "$w" -eq 1 ]; } && { up=1; break; }
     # If the greeter's own controls are still on screen, the first login attempt
@@ -146,6 +158,7 @@ LAST="$f"
 if [ "$up" -ne 1 ]; then
     echo "[desktop-test]   full-frame OCR:"; printf '%s\n' "${text:-<none>}" | sed 's/^/[ocr] /'
     echo "[desktop-test]   corner OCR:";     printf '%s\n' "${corner:-<none>}" | sed 's/^/[ocr-ne] /'
+    echo "[desktop-test]   menu-bar OCR:";   printf '%s\n' "$(ocr_menubar "$f")" | sed 's/^/[ocr-mb] /'
     gate_fail "desktop not rendered" "'System Disk'+'Workspace' not both OCR'd within ${DESKTOP_DEADLINE}s"
 else
     echo "[desktop-test] 1/5 PASS: desktop is up"
@@ -201,7 +214,7 @@ if [ -n "$MOD" ]; then
         [ -s "$f" ] || { sleep 2; continue; }
         LAST="$f"; text=$(ocr "$f"); about=0; menu=0
         has 'About[[:space:]]*This[[:space:]]*Computer' "$text" && about=1
-        has 'Workspace' "$text" && menu=1
+        has_menubar "$f" "$text" && menu=1
         echo "[desktop-test]   frame $i: About=$about Menu(Workspace)=$menu"
         { [ "$about" -eq 1 ] && [ "$menu" -eq 1 ]; } && break
         sleep 2

@@ -32,7 +32,7 @@ sleep 1
 if command -v tesseract >/dev/null 2>&1 \
    && { magick tests/before-login.ppm -resize 200% tests/before-login.png 2>/dev/null \
         || convert tests/before-login.ppm -resize 200% tests/before-login.png 2>/dev/null; } \
-   && tesseract tests/before-login.png - 2>/dev/null | grep -q 'Workspace'; then
+   && tesseract tests/before-login.png - 2>/dev/null | grep -qE 'W?orkspace'; then
     echo "[loginwindow-test] desktop already up (Workspace menu bar) - not typing"
     exit 0
 fi
