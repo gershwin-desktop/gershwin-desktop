@@ -12,7 +12,7 @@ on:
     branches: [main]
     paths: ['targets/archlinux/**', '.github/actions/**', '.github/workflows/rc-archlinux.yml']
   pull_request:
-    paths: ['targets/archlinux/**', '.github/actions/**', '.github/workflows/rc-archlinux.yml']
+    paths: ['targets/archlinux/**', '.github/actions/**', '.github/workflows/rc-archlinux.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:

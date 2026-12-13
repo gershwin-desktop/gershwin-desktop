@@ -4,9 +4,10 @@ name: rc-nextbsd-rpi5
 # with BOARD=rpi5): same rootfs as the ISO, packaged as an .img.xz.
 #
 # Gershwin is compiled inside the image's chroot, so the build VM has to be
-# arm64 itself. It runs on GitHub's arm64 runner, where vmactions gets KVM for
-# an aarch64 guest (the same runner NextBSD uses to boot its arm64 images);
-# on ubuntu-latest an aarch64 guest would be fully emulated and far too slow.
+# arm64 itself. GitHub's arm64 runner offers no KVM, so the guest is emulated
+# (TCG) and a cold build takes longer than a job may run: the compile goes
+# through a ccache kept across runs, and the build is time-boxed so the cache
+# is saved even when it does not finish.
 #
 # No boot + screenshot gate: qemu does not emulate this board (NextBSD's own
 # rpi5 image is not boot tested by CI either), so publish depends on the build.
@@ -26,11 +27,26 @@ jobs:
   build:
     name: build (nextbsd rpi5 arm64)
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 300
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/free-disk
+
+      - name: Report whether the runner offers KVM
+        run: |
+          # Without /dev/kvm the aarch64 guest below runs under TCG, which is
+          # why the build is time-boxed and keeps a ccache across runs.
+          if [ -e /dev/kvm ]; then ls -l /dev/kvm; echo "KVM: /dev/kvm present"; else echo "KVM: no /dev/kvm, the aarch64 guest runs under TCG"; fi
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-nextbsd-rpi5-rc-${{ github.run_id }}
+          restore-keys: |
+            ccache-nextbsd-rpi5-rc-
+            ccache-nextbsd-rpi5-
 
       - name: Build image inside FreeBSD arm64 VM
         uses: vmactions/freebsd-vm@v1
@@ -45,15 +61,51 @@ jobs:
           prepare: |
             pkg install -y git
           run: |
-            set -e
             export TARGET_ARCH=arm64
             export BOARD=rpi5
             export CHANNEL=rc
             export GERSHWIN_REF=main
-            /bin/sh ./targets/nextbsd/build.sh
-            ls -lh /usr/local/gon-build/iso/
+            export CCACHE_HOST_DIR="$PWD/.ccache"
+            # vmactions copies the workspace (and with it the ccache) back only
+            # when this script exits 0, so the build is time-boxed to leave room
+            # for that and its status goes to a file the host checks below. A
+            # cold cache may need a rerun or two before the build fits.
+            rc=0
+            timeout -k 2m 290m /bin/sh ./targets/nextbsd/build.sh || rc=$?
+            echo "$rc" > build-status
             mkdir -p out
-            cp /usr/local/gon-build/iso/*.img.xz out/
+            if [ "$rc" -eq 0 ]; then cp /usr/local/gon-build/iso/*.img.zst out/; fi
+
+      - name: Save ccache
+        if: ${{ always() && hashFiles('build-status') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-nextbsd-rpi5-rc-${{ github.run_id }}
+
+      - name: Check the build result
+        run: |
+          rc=$(cat build-status)
+          if [ "$rc" = 124 ]; then
+            echo "::error::build.sh hit the 290 min limit; the ccache is saved, a rerun gets further"
+          fi
+          [ "$rc" = 0 ] || { echo "::error::build.sh exited $rc"; exit 1; }
+
+      # xz -9 runs here, natively on the arm64 runner, instead of in the
+      # emulated VM. .img.xz because Raspberry Pi Imager and balenaEtcher write
+      # it directly and deflate would exceed GitHub's 2 GiB asset limit.
+      - name: Recompress the image to .img.xz
+        run: |
+          set -euo pipefail
+          cd out
+          zst=(*.img.zst)
+          [ ${#zst[@]} -eq 1 ] && [ -f "${zst[0]}" ] || { echo "::error::expected one .img.zst, got: ${zst[*]}"; exit 1; }
+          img="${zst[0]%.zst}"
+          zstd -dc "${zst[0]}" | xz -9 -T0 > "$img.xz"
+          rm "${zst[0]}"
+          size=$(stat -c %s "$img.xz")
+          [ "$size" -lt 2147483648 ] || { echo "::error::$img.xz is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }
+          ls -lh
 
       - uses: actions/upload-artifact@v4
         with:
