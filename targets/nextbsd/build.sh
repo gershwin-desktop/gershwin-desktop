@@ -19,6 +19,24 @@
 set -eu
 
 ARCH=${TARGET_ARCH:-amd64}
+# BOARD=rpi5 builds the same rootfs but packages it as a Raspberry Pi 5 SD
+# card image (rpi5-image.sh) instead of a live ISO. Gershwin is compiled in
+# the chroot, so the build VM must itself be arm64 for this lane.
+BOARD=${BOARD:-}
+case "$BOARD" in
+  "") ;;
+  rpi5)
+    case "$ARCH" in
+      arm64|aarch64) ;;
+      *) echo "ERROR: BOARD=rpi5 needs TARGET_ARCH=arm64, got $ARCH" >&2; exit 1 ;;
+    esac
+    if [ "$(uname -m)" != arm64 ]; then
+      echo "ERROR: BOARD=rpi5 compiles Gershwin in an arm64 chroot; this VM is $(uname -m)" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "ERROR: unknown BOARD=$BOARD (known: rpi5)" >&2; exit 1 ;;
+esac
 FREEBSD_VERSION=${FREEBSD_VERSION:-15.1}
 LABEL=GERSHWIN
 CWD=$(cd "$(dirname "$0")" && pwd)
@@ -290,13 +308,18 @@ chroot "$ROOTFS" /bin/sh -eu -c '
 #    package's post-install scripts run natively; pkg resolves the full closure
 #    from the FreeBSD repo configured in step 3 (as $FREEBSD_PKG, see there).
 # ---------------------------------------------------------------------------
-if [ -f "$CWD/pkglist.txt" ]; then
-    EXTRA_PKGS=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$CWD/pkglist.txt" | tr '\n' ' ')
-    if [ -n "$EXTRA_PKGS" ]; then
-        echo "==> installing pkglist.txt runtime prerequisites: $EXTRA_PKGS"
-        chroot "$ROOTFS" /bin/sh -eu -c "$FREEBSD_PKG $EXTRA_PKGS"
-    fi
-fi
+# pkglist.txt is installed on every arch, pkglist-<pkg arch>.txt adds what
+# FreeBSD builds for this arch only (the X server set differs between amd64
+# and aarch64).
+for _l in "$CWD/pkglist.txt" "$CWD/pkglist-${ABIARCH}.txt"; do
+    [ -f "$_l" ] || { echo "ERROR: $_l is missing" >&2; exit 1; }
+done
+PKGLIST_NAMES="$WORK/pkglist-names.txt"
+cat "$CWD/pkglist.txt" "$CWD/pkglist-${ABIARCH}.txt" \
+    | sed -e 's/#.*//' -e '/^[[:space:]]*$/d' > "$PKGLIST_NAMES"
+EXTRA_PKGS=$(tr '\n' ' ' < "$PKGLIST_NAMES")
+echo "==> installing pkglist.txt + pkglist-${ABIARCH}.txt runtime prerequisites: $EXTRA_PKGS"
+chroot "$ROOTFS" /bin/sh -eu -c "$FREEBSD_PKG $EXTRA_PKGS"
 
 # ---------------------------------------------------------------------------
 # 7. Gershwin launchd overlay: loginwindow/gdomap + the D-Bus system
@@ -392,9 +415,13 @@ chown -R 0:0 "$ROOTFS/System/Library/LaunchDaemons"
 # pkglist.txt entries must have survived the Gershwin build as well.
 echo "==> asserting base and pkglist.txt packages survived the build"
 assert_pkgs_installed "$BASE_PKGS"
-if [ -f "$CWD/pkglist.txt" ]; then
-    sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$CWD/pkglist.txt" > "$WORK/pkglist-names.txt"
-    assert_pkgs_installed "$WORK/pkglist-names.txt"
+assert_pkgs_installed "$PKGLIST_NAMES"
+
+# The Raspberry Pi 5 lane packages this same rootfs as an SD card image instead
+# of a live ISO; everything above is shared.
+if [ "$BOARD" = rpi5 ]; then
+    . "$CWD/rpi5-image.sh"
+    exit 0
 fi
 
 # ---------------------------------------------------------------------------

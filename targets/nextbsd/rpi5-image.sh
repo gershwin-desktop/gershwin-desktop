@@ -1,0 +1,179 @@
+#
+# Copyright (c) 2026 Simon Peter
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# rpi5-image.sh -- sourced by build.sh (BOARD=rpi5) once the Gershwin rootfs is
+# complete: package it as a Raspberry Pi 5 SD card image instead of a live ISO.
+#
+# Same layout and boot path as NextBSD's own rpi5 image (nextbsd/nextbsd
+# build.sh, BOARD=rpi500), so the two boot identically and fixes travel
+# between them: MBR with a FAT32 boot partition (the BCM2712 EEPROM bootloader
+# reads config.txt from it and starts kernel8.img directly, from SD, NVMe or
+# USB) and a freebsd slice holding a BSD label with a read-write UFS root. The
+# partitions start on 4 MiB boundaries (nextbsd/nextbsd#921, #922); packed
+# partitions made every UFS block straddle the card's flash pages.
+#
+# In scope from build.sh: WORK ROOTFS OUT FLAVOR CHANNEL IMG_DATE.
+
+RPI_FIRMWARE_TAG=${RPI_FIRMWARE_TAG:-1.20250430}
+RPI_DTBS="bcm2712-rpi-5-b bcm2712d0-rpi-5-b bcm2712-d-rpi-5-b bcm2712-rpi-500
+          bcm2712-rpi-cm5-cm4io bcm2712-rpi-cm5-cm5io
+          bcm2712-rpi-cm5l-cm4io bcm2712-rpi-cm5l-cm5io"
+KERNEL8_URL=https://github.com/nextbsd/nextbsd-kernel/releases/download/continuous/rpi500-kernel8-arm64.img
+UBOOT_URL=https://github.com/nextbsd/nextbsd-kernel-extensions/releases/download/continuous-u-boot
+OVERLAYS_URL=https://github.com/nextbsd/nextbsd-kernel-extensions-graphics/releases/download/continuous/rpi5-overlays.tar.gz
+IMG_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-rpi5.img"
+ALIGN=4194304
+
+# First 4 bytes of a flattened device tree; the firmware silently skips a blob
+# without them, which shows up as a board that boots to nothing.
+assert_fdt() {
+    _m=$(dd if="$1" bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$_m" = d00dfeed ] || { echo "ERROR: $1 is not a flattened device tree (magic $_m)" >&2; exit 1; }
+}
+
+# An installed system boots through U-Boot and loader.efi, and the loader has
+# to pick the board kernel the arm64 NextBSD-kernel package ships, not the
+# generic one (nextbsd/nextbsd#687).
+if [ ! -f "$ROOTFS/boot/kernel.RPI5/kernel" ]; then
+    echo "ERROR: the arm64 NextBSD-kernel package shipped no /boot/kernel.RPI5/kernel" >&2
+    exit 1
+fi
+mkdir -p "$ROOTFS/boot/loader.conf.d"
+cat > "$ROOTFS/boot/loader.conf.d/rpi5.conf" <<'EOF'
+# Raspberry Pi 5 family (nextbsd/nextbsd#687): U-Boot starts loader.efi, which
+# boots this board's kernel from the NextBSD-kernel package.
+kernel="kernel.RPI5"
+EOF
+
+# Read-write root: unlike the live ISO there is no union overlay, so it gets
+# room to write into. TRIM lets the card's flash translation layer reuse freed
+# blocks; makefs cannot set the flag, tunefs can on the image file.
+echo "==> rpi5: makefs ffs (read-write root, +1.5G headroom)"
+makefs -t ffs -B little -o version=2,label=ROOTFS,softupdates=1 -b 1500m \
+    "$WORK/rootfs.ufs" "$ROOTFS"
+tunefs -t enable "$WORK/rootfs.ufs"
+tunefs -p "$WORK/rootfs.ufs" 2>&1 | grep -q '^tunefs: trim: (-t) *enabled$' \
+    || { echo "ERROR: TRIM not enabled on rootfs.ufs" >&2; exit 1; }
+
+echo "==> rpi5: staging the FAT boot partition"
+BOOTSTAGE="$WORK/rpi-boot"
+rm -rf "$BOOTSTAGE"
+mkdir -p "$BOOTSTAGE/EFI/BOOT" "$BOOTSTAGE/overlays"
+
+# kernel8.img is the kernel wrapped in an arm64 Linux Image header, which is
+# what the firmware enters; no package ships it, NextBSD publishes it.
+fetch -o "$BOOTSTAGE/kernel8.img" "$KERNEL8_URL"
+_m=$(dd if="$BOOTSTAGE/kernel8.img" bs=1 skip=56 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
+[ "$_m" = 41524d64 ] || { echo "ERROR: kernel8.img has no arm64 Image header (magic $_m)" >&2; exit 1; }
+
+fetch -o "$WORK/u-boot.bin.sha256" "$UBOOT_URL/u-boot.bin.sha256"
+fetch -o "$BOOTSTAGE/u-boot.bin" "$UBOOT_URL/u-boot.bin"
+_want=$(awk '{print $1; exit}' "$WORK/u-boot.bin.sha256")
+_got=$(sha256 -q "$BOOTSTAGE/u-boot.bin")
+[ "$_got" = "$_want" ] || { echo "ERROR: u-boot.bin sha256 $_got, expected $_want" >&2; exit 1; }
+
+if [ -f "$ROOTFS/boot/loader_lua.efi" ]; then
+    cp "$ROOTFS/boot/loader_lua.efi" "$BOOTSTAGE/EFI/BOOT/BOOTAA64.EFI"
+elif [ -f "$ROOTFS/boot/loader.efi" ]; then
+    cp "$ROOTFS/boot/loader.efi" "$BOOTSTAGE/EFI/BOOT/BOOTAA64.EFI"
+else
+    echo "ERROR: no loader.efi in the rootfs" >&2
+    exit 1
+fi
+
+# No device_tree= in config.txt: the firmware picks the blob for the board it
+# runs on, which lets one image serve the whole Pi 5 family.
+for d in $RPI_DTBS; do
+    fetch -o "$BOOTSTAGE/$d.dtb" \
+        "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FIRMWARE_TAG}/boot/$d.dtb"
+    assert_fdt "$BOOTSTAGE/$d.dtb"
+done
+fetch -o "$BOOTSTAGE/LICENCE.broadcom" \
+    "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FIRMWARE_TAG}/boot/LICENCE.broadcom"
+
+# NextBSD's own overlays enable the v3d and vc4 KMS nodes its display drivers
+# bind to; without them the desktop has no KMS display.
+fetch -o "$WORK/rpi5-overlays.tar.gz" "$OVERLAYS_URL"
+tar -C "$BOOTSTAGE/overlays" -xzf "$WORK/rpi5-overlays.tar.gz"
+rm -f "$BOOTSTAGE/overlays"/*.dts
+for o in "$BOOTSTAGE/overlays"/*.dtbo; do
+    [ -e "$o" ] || { echo "ERROR: rpi5-overlays.tar.gz held no .dtbo" >&2; exit 1; }
+    assert_fdt "$o"
+done
+
+# Identical to NextBSD's rpi5 config.txt; see nextbsd/nextbsd build.sh for why
+# each line is there (hotplug forcing, framebuffers, KMS overlays, PCIe).
+cat > "$BOOTSTAGE/config.txt" <<'EOF'
+kernel=kernel8.img
+cmdline=cmdline.txt
+arm_64bit=1
+usb_max_current_enable=1
+enable_uart=1
+max_framebuffers=2
+display_auto_detect=1
+hdmi_force_hotplug=1
+dtoverlay=nextbsd-v3d
+dtoverlay=nextbsd-vc4-kms
+dtparam=pciex1
+EOF
+
+# Root by this build's UFS id rather than the ufs/ROOTFS label every NextBSD Pi
+# image carries, so a Pi with a second NextBSD medium attached mounts the right
+# root (nextbsd/nextbsd#757). fs_id is 0x90 into the superblock at 64 KiB.
+UFSID=$(od -An -tx4 -j $((65536 + 144)) -N8 "$WORK/rootfs.ufs" | awk 'NF == 2 {printf "%s%s", $1, $2}')
+_magic=$(od -An -tx4 -j $((65536 + 1372)) -N4 "$WORK/rootfs.ufs" | tr -d ' ')
+if [ "$_magic" != 19540119 ] || [ -z "$UFSID" ] || [ "$UFSID" = 0000000000000000 ]; then
+    echo "ERROR: no UFS2 superblock in rootfs.ufs (magic ${_magic:-none})" >&2
+    exit 1
+fi
+echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30" > "$BOOTSTAGE/cmdline.txt"
+
+# sectors_per_cluster=1 keeps makefs above the cluster count that makes it
+# FAT32; it would silently fall back to FAT16, which the bootloader ignores.
+echo "==> rpi5: makefs msdos (100 MB boot partition)"
+makefs -t msdos -o fat_type=32 -o sectors_per_cluster=1 -o volume_label=NEXTBSD \
+    -s 102400k "$WORK/rpiboot.img" "$BOOTSTAGE"
+
+# mkimg's bsd scheme rounds partition starts up to -P, its mbr scheme ignores
+# -P, so the MBR starts are given as absolute byte offsets.
+echo "==> rpi5: mkimg (MBR: FAT32 boot + freebsd slice, 4 MiB aligned)"
+FAT_START=$ALIGN
+FAT_BYTES=$(wc -c < "$WORK/rpiboot.img" | tr -d ' ')
+SLICE_START=$(( (FAT_START + FAT_BYTES + ALIGN - 1) / ALIGN * ALIGN ))
+mkimg -s bsd -f raw -P "$ALIGN" -p freebsd-ufs:="$WORK/rootfs.ufs" -o "$WORK/rootslice.img"
+mkimg -s mbr -f raw \
+    -p fat32lba:="$WORK/rpiboot.img:$FAT_START" \
+    -p freebsd:="$WORK/rootslice.img:$SLICE_START" \
+    -o "$WORK/$IMG_NAME"
+
+# Check the layout that was written rather than the arithmetic: MBR entries at
+# 446 + 16n with the start LBA at +8; partition a of the BSD label (sector 1 of
+# the slice) has its offset at 148 + 4.
+_lba() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
+_fat=$(_lba "$WORK/$IMG_NAME" $((446 + 8)))
+_slice=$(_lba "$WORK/$IMG_NAME" $((446 + 16 + 8)))
+_ufs=$(_lba "$WORK/rootslice.img" $((512 + 148 + 4)))
+for _s in "$_fat" "$_slice" "$_ufs"; do
+    if [ -z "$_s" ] || [ "$_s" -eq 0 ] || [ $((_s % (ALIGN / 512))) -ne 0 ]; then
+        echo "ERROR: partition not 4 MiB aligned (FAT $_fat, slice $_slice, UFS +$_ufs sectors)" >&2
+        exit 1
+    fi
+done
+echo "    FAT at sector $_fat, freebsd slice at $_slice, UFS $_ufs sectors into the slice"
+
+# xz, not zip: the ISO is already ~1.8 GiB with zstd -19, and deflate would push
+# the image over GitHub's 2 GiB per-asset limit. Raspberry Pi Imager and
+# balenaEtcher write .img.xz directly, as Raspberry Pi OS ships it.
+echo "==> rpi5: xz"
+rm -f "$WORK/rootslice.img" "$WORK/rpiboot.img" "$WORK/rootfs.ufs"
+xz -9 -T0 -c "$WORK/$IMG_NAME" > "$OUT/$IMG_NAME.xz"
+rm -f "$WORK/$IMG_NAME"
+_size=$(wc -c < "$OUT/$IMG_NAME.xz" | tr -d ' ')
+if [ "$_size" -ge 2147483648 ]; then
+    echo "ERROR: $IMG_NAME.xz is $_size bytes, over GitHub's 2 GiB release asset limit" >&2
+    exit 1
+fi
+ls -lh "$OUT/$IMG_NAME.xz"
+echo "==> DONE: $IMG_NAME.xz"

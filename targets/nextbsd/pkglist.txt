@@ -12,6 +12,9 @@
 #
 # pkg resolves each package's full dependency closure automatically. One package
 # per line; blank lines and #-comments are ignored.
+#
+# This list is installed on every arch. Packages FreeBSD builds for one arch
+# only go into pkglist-<pkg arch>.txt (pkglist-amd64.txt, pkglist-aarch64.txt).
 
 # git — so a user on the booted live system can clone gershwin-developer and
 # rebuild/update from source (Gershwin's Bootstrap.sh already pulls git into the
@@ -25,16 +28,14 @@ sudo
 # X11 (XLibre) — the SAME minimal set nextbsd-redux/nextbsd used to bundle
 # (nextbsd commit 1883bd8/a4d344a, dropped in 3564c03 when its base went lean).
 # A minimal X server + laptop/VM input+video drivers so the desktop can start;
-# NOT the full xlibre/xorg metaport.
-xlibre-minimal
+# NOT the full xlibre/xorg metaport. The server itself and the x86-only drivers
+# are in pkglist-<pkg arch>.txt.
 xlibre-xf86-input-evdev
 xlibre-xf86-input-joystick
 xlibre-xf86-input-keyboard
 xlibre-xf86-input-mouse
 xlibre-xf86-input-synaptics
-xlibre-xf86-input-vmmouse
 xlibre-xf86-video-scfb
-xlibre-xf86-video-vesa
 
 # Mesa DRI drivers (swrast + hardware, e.g. i915/iris) — the GL implementation
 # behind /usr/local/lib/dri/*_dri.so. Gershwin's Bootstrap.sh pulls mesa-libs

@@ -1,0 +1,6 @@
+# aarch64-only runtime packages, installed together with pkglist.txt.
+#
+# FreeBSD builds no xlibre-minimal for aarch64, so the server comes from
+# xlibre-server (/usr/local/bin/X, including the modesetting driver the
+# Raspberry Pi 5 uses through VideoCore6KMS).
+xlibre-server

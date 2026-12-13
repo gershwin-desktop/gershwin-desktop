@@ -1,0 +1,104 @@
+name: rc-nextbsd-rpi5
+
+# Raspberry Pi 5 SD card image of the NextBSD flavor (targets/nextbsd/build.sh
+# with BOARD=rpi5): same rootfs as the ISO, packaged as an .img.xz.
+#
+# Gershwin is compiled inside the image's chroot, so the build VM has to be
+# arm64 itself. It runs on GitHub's arm64 runner, where vmactions gets KVM for
+# an aarch64 guest (the same runner NextBSD uses to boot its arm64 images);
+# on ubuntu-latest an aarch64 guest would be fully emulated and far too slow.
+#
+# No boot + screenshot gate: qemu does not emulate this board (NextBSD's own
+# rpi5 image is not boot tested by CI either), so publish depends on the build.
+
+on:
+  push:
+    branches: [main]
+    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd-rpi5.yml']
+  pull_request:
+    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd-rpi5.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (nextbsd rpi5 arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/free-disk
+
+      - name: Build image inside FreeBSD arm64 VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.1"
+          arch: aarch64
+          usesh: true
+          sync: rsync
+          copyback: true
+          cpu: 4
+          mem: 8192
+          prepare: |
+            pkg install -y git
+          run: |
+            set -e
+            export TARGET_ARCH=arm64
+            export BOARD=rpi5
+            export CHANNEL=rc
+            export GERSHWIN_REF=main
+            /bin/sh ./targets/nextbsd/build.sh
+            ls -lh /usr/local/gon-build/iso/
+            mkdir -p out
+            cp /usr/local/gon-build/iso/*.img.xz out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gershwin-nextbsd-rpi5
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: publish nextbsd-rpi5-rc
+    needs: [build]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-nextbsd-rpi5
+          path: dist
+
+      - uses: ./.github/actions/publish-continuous
+        with:
+          tag: nextbsd-rpi5-rc
+          title: NextBSD Raspberry Pi 5 (rc)
+          assets-dir: dist
+          asset-glob: '*.img.xz'
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  cleanup:
+    name: purge run image artifact
+    needs: [build, publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this run's image artifact (job handoff only; the image is on the release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | .id' \
+          | while read -r id; do
+              gh api -X DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id" \
+                && echo "deleted artifact $id"
+            done
