@@ -163,9 +163,8 @@ for _s in "$_fat" "$_slice" "$_ufs"; do
 done
 echo "    FAT at sector $_fat, freebsd slice at $_slice, UFS $_ufs sectors into the slice"
 
-# A fast zstd here, not the published xz: the arm64 build VM is emulated
-# without KVM, where xz -9 of a multi-GB image would take hours. The CI
-# recompresses it to .img.xz natively on the runner.
+# A fast zstd here, not the published xz: the CI recompresses it to .img.xz on
+# the runner, which has more CPUs than the build VM.
 echo "==> rpi5: zstd"
 rm -f "$WORK/rootslice.img" "$WORK/rpiboot.img" "$WORK/rootfs.ufs"
 zstd -3 -T0 --rm -o "$OUT/$IMG_NAME.zst" "$WORK/$IMG_NAME"
