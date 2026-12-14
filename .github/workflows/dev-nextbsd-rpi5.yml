@@ -14,7 +14,7 @@ name: dev-nextbsd-rpi5
 
 on:
   push:
-    branches: [main]
+    branches: [main, rpi5-xtools]
     paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/dev-nextbsd-rpi5.yml']
   pull_request:
     paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/dev-nextbsd-rpi5.yml']
@@ -26,7 +26,7 @@ permissions:
 jobs:
   build:
     name: build (nextbsd rpi5 arm64)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
@@ -57,25 +57,23 @@ jobs:
             ccache-nextbsd-rpi5-dev-
             ccache-nextbsd-rpi5-
 
-      - name: Build image inside FreeBSD arm64 VM
+      - name: Build image inside FreeBSD amd64 VM (qemu-user + native clang)
         uses: vmactions/freebsd-vm@v1
         with:
           release: "15.1"
-          arch: aarch64
           usesh: true
           sync: rsync
           copyback: true
           cpu: 4
           mem: 8192
           prepare: |
-            pkg install -y git
+            pkg install -y git qemu-user-static patchelf
           run: |
             export TARGET_ARCH=arm64
             export BOARD=rpi5
             export CHANNEL=dev
             export GERSHWIN_REF=${{ steps.gd.outputs.ref }}
             export GERSHWIN_BRANCH=dev
-            export CCACHE_HOST_DIR="$PWD/.ccache"
             # vmactions copies the workspace (and with it the ccache) back only
             # when this script exits 0, so the build is time-boxed to leave room
             # for that and its status goes to a file the host checks below. A

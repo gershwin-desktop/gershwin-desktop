@@ -21,8 +21,10 @@ set -eu
 ARCH=${TARGET_ARCH:-amd64}
 # BOARD=rpi5 builds the same rootfs but packages it as a Raspberry Pi 5 SD
 # card image (rpi5-image.sh) instead of a live ISO. Gershwin is compiled in
-# the chroot, so the build VM must itself be arm64 for this lane.
+# the arm64 chroot: natively in an arm64 VM, or in an amd64 VM through
+# qemu-user with the VM's own clang as cross compiler (xtools.sh).
 BOARD=${BOARD:-}
+XTOOLS=
 case "$BOARD" in
   "") ;;
   rpi5)
@@ -30,10 +32,11 @@ case "$BOARD" in
       arm64|aarch64) ;;
       *) echo "ERROR: BOARD=rpi5 needs TARGET_ARCH=arm64, got $ARCH" >&2; exit 1 ;;
     esac
-    if [ "$(uname -m)" != arm64 ]; then
-      echo "ERROR: BOARD=rpi5 compiles Gershwin in an arm64 chroot; this VM is $(uname -m)" >&2
-      exit 1
-    fi
+    case "$(uname -m)" in
+      arm64) ;;
+      amd64) XTOOLS=1 ;;
+      *) echo "ERROR: BOARD=rpi5 needs an arm64 or amd64 build VM, this one is $(uname -m)" >&2; exit 1 ;;
+    esac
     ;;
   *) echo "ERROR: unknown BOARD=$BOARD (known: rpi5)" >&2; exit 1 ;;
 esac
@@ -288,6 +291,11 @@ echo "==> chroot build: Gershwin -> /System"
 # several hundred MB that git packs keep incompressible (see checkout.sh).
 mount -t devfs devfs "$ROOTFS/dev"
 cp /etc/resolv.conf "$ROOTFS/private/etc/resolv.conf"
+if [ -n "$XTOOLS" ]; then
+    . "$CWD/xtools.sh"
+    xtools_qemu_enter
+    xtools_cc_enter
+fi
 # CCACHE_HOST_DIR (set by the rpi5 lanes): the arm64 build VM runs without KVM,
 # so a cold compile takes hours; the CI keeps a ccache across runs in this host
 # directory. The build calls clang by name, so the ccache masquerade directory
@@ -308,6 +316,9 @@ chroot "$ROOTFS" /bin/sh -eu -c '
     make install
     if [ -n "${CCACHE_DIR:-}" ]; then ccache -s; fi
 '
+if [ -n "$XTOOLS" ]; then
+    xtools_cc_leave
+fi
 if [ -n "${CCACHE_HOST_DIR:-}" ]; then
     umount "$ROOTFS/var/cache/ccache"
     rmdir "$ROOTFS/var/cache/ccache"
@@ -437,6 +448,9 @@ assert_pkgs_installed "$PKGLIST_NAMES"
 # The Raspberry Pi 5 lane packages this same rootfs as an SD card image instead
 # of a live ISO; everything above is shared.
 if [ "$BOARD" = rpi5 ]; then
+    if [ -n "$XTOOLS" ]; then
+        xtools_qemu_leave
+    fi
     . "$CWD/rpi5-image.sh"
     exit 0
 fi
