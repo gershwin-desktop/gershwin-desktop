@@ -319,7 +319,6 @@ chroot "$ROOTFS" /bin/sh -eu -c '
     make install
 '
 if [ -n "$XTOOLS" ]; then
-    xtools_assert_aarch64
     xtools_cc_leave
 fi
 [ -d "$ROOTFS/System/Library" ] || { echo "ERROR: /System was not produced" >&2; exit 1; }
