@@ -3,11 +3,10 @@ name: rc-nextbsd-rpi5
 # Raspberry Pi 5 SD card image of the NextBSD flavor (targets/nextbsd/build.sh
 # with BOARD=rpi5): same rootfs as the ISO, packaged as an .img.xz.
 #
-# Gershwin is compiled inside the image's chroot, so the build VM has to be
-# arm64 itself. GitHub's arm64 runner offers no KVM, so the guest is emulated
-# (TCG) and a cold build takes longer than a job may run: the compile goes
-# through a ccache kept across runs, and the build is time-boxed so the cache
-# is saved even when it does not finish.
+# Gershwin is compiled inside the image's aarch64 chroot. GitHub's arm64
+# runner offers no KVM, and a fully emulated aarch64 VM needs over five hours,
+# so the build VM is amd64 (with KVM): it runs the chroot through qemu-user and
+# compiles with its own clang targeting aarch64 (targets/nextbsd/xtools.sh).
 #
 # No boot + screenshot gate: qemu does not emulate this board (NextBSD's own
 # rpi5 image is not boot tested by CI either), so publish depends on the build.
@@ -26,74 +25,61 @@ permissions:
 jobs:
   build:
     name: build (nextbsd rpi5 arm64)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 355
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/free-disk
 
-      - name: Report whether the runner offers KVM
-        run: |
-          # Without /dev/kvm the aarch64 guest below runs under TCG, which is
-          # why the build is time-boxed and keeps a ccache across runs.
-          if [ -e /dev/kvm ]; then ls -l /dev/kvm; echo "KVM: /dev/kvm present"; else echo "KVM: no /dev/kvm, the aarch64 guest runs under TCG"; fi
-
-      - name: Restore ccache
+      # Kept across runs: the native ccache (.xccache) and the downloaded
+      # FreeBSD packages of the chroot (.pkgcache); see build.sh and xtools.sh.
+      - name: Restore build caches
         uses: actions/cache/restore@v4
         with:
-          path: .ccache
-          key: ccache-nextbsd-rpi5-rc-${{ github.run_id }}
+          path: |
+            .xccache
+            .pkgcache
+          key: nextbsd-rpi5-rc-${{ github.run_id }}
           restore-keys: |
-            ccache-nextbsd-rpi5-rc-
-            ccache-nextbsd-rpi5-
+            nextbsd-rpi5-rc-
+            nextbsd-rpi5-
 
-      - name: Build image inside FreeBSD arm64 VM
+      - name: Build image inside FreeBSD amd64 VM (qemu-user + native clang)
         uses: vmactions/freebsd-vm@v1
         with:
           release: "15.1"
-          arch: aarch64
           usesh: true
           sync: rsync
           copyback: true
           cpu: 4
           mem: 8192
           prepare: |
-            pkg install -y git
+            pkg install -y git qemu-user-static patchelf ccache
           run: |
             export TARGET_ARCH=arm64
             export BOARD=rpi5
             export CHANNEL=rc
             export GERSHWIN_REF=main
-            export CCACHE_HOST_DIR="$PWD/.ccache"
-            # vmactions copies the workspace (and with it the ccache) back only
-            # when this script exits 0, so the build is time-boxed to leave room
-            # for that and its status goes to a file the host checks below. A
-            # cold cache may need a rerun or two before the build fits.
-            rc=0
-            timeout -k 2m 290m /bin/sh ./targets/nextbsd/build.sh || rc=$?
-            echo "$rc" > build-status
+            export XTOOLS_CCACHE_HOST_DIR="$PWD/.xccache"
+            export PKG_CACHE_HOST_DIR="$PWD/.pkgcache"
+            set -e
+            /bin/sh ./targets/nextbsd/build.sh
             mkdir -p out
-            if [ "$rc" -eq 0 ]; then cp /usr/local/gon-build/iso/*.img.zst out/; fi
+            cp /usr/local/gon-build/iso/*.img.zst out/
 
-      - name: Save ccache
-        if: ${{ always() && hashFiles('build-status') != '' }}
+      - name: Save build caches
         uses: actions/cache/save@v4
         with:
-          path: .ccache
-          key: ccache-nextbsd-rpi5-rc-${{ github.run_id }}
+          path: |
+            .xccache
+            .pkgcache
+          key: nextbsd-rpi5-rc-${{ github.run_id }}
 
-      - name: Check the build result
-        run: |
-          rc=$(cat build-status)
-          if [ "$rc" = 124 ]; then
-            echo "::error::build.sh hit the 290 min limit; the ccache is saved, a rerun gets further"
-          fi
-          [ "$rc" = 0 ] || { echo "::error::build.sh exited $rc"; exit 1; }
-
-      # xz -9 runs here, natively on the arm64 runner, instead of in the
-      # emulated VM. .img.xz because Raspberry Pi Imager and balenaEtcher write
-      # it directly and deflate would exceed GitHub's 2 GiB asset limit.
+      # .img.xz because Raspberry Pi Imager and balenaEtcher write it directly
+      # and deflate would exceed GitHub's 2 GiB asset limit. -9 although it
+      # takes about 14 minutes: -6 saved 5 of them but grew the image by
+      # more than 100 MB.
       - name: Recompress the image to .img.xz
         run: |
           set -euo pipefail
@@ -139,7 +125,9 @@ jobs:
   cleanup:
     name: purge run image artifact
     needs: [build, publish]
-    if: ${{ always() }}
+    # Only once the image is on the release; an unpublished build (a PR, a
+    # fork branch) keeps its artifact so the image can be downloaded and tested.
+    if: ${{ always() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
