@@ -23,7 +23,7 @@ RPI_DTBS="bcm2712-rpi-5-b bcm2712d0-rpi-5-b bcm2712-d-rpi-5-b bcm2712-rpi-500
 KERNEL8_URL=https://github.com/nextbsd/nextbsd-kernel/releases/download/continuous/rpi500-kernel8-arm64.img
 UBOOT_URL=https://github.com/nextbsd/nextbsd-kernel-extensions/releases/download/continuous-u-boot
 OVERLAYS_URL=https://github.com/nextbsd/nextbsd-kernel-extensions-graphics/releases/download/continuous/rpi5-overlays.tar.gz
-IMG_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-rpi5.img"
+IMG_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-aarch64-rpi.img"
 ALIGN=4194304
 
 # First 4 bytes of a flattened device tree; the firmware silently skips a blob
