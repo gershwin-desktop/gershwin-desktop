@@ -47,13 +47,11 @@ cat > "$ROOTFS/boot/loader.conf.d/rpi5.conf" <<'EOF'
 kernel="kernel.RPI5"
 EOF
 
-# Files only the SD card image has: the first-boot job that grows the root
-# file system to fill the card (growfs-root.sh).
-cp -R "$CWD/rpi5-overlays/." "$ROOTFS/"
-chown 0:0 "$ROOTFS/System/Library/Scripts/growfs-root.sh" \
-    "$ROOTFS/System/Library/LaunchDaemons/io.github.gershwin-desktop.growfs-root.plist"
-chmod 0755 "$ROOTFS/System/Library/Scripts/growfs-root.sh"
-chmod 0644 "$ROOTFS/System/Library/LaunchDaemons/io.github.gershwin-desktop.growfs-root.plist"
+# Ask NextBSD to grow / to fill the card on the first boot: launchctl's boot
+# pass grows the slice, the partition and UFS, then removes the file (opt-in,
+# like growfs_enable on FreeBSD; nextbsd/nextbsd#921).
+mkdir -p "$ROOTFS/var/db"
+: > "$ROOTFS/var/db/growfs-pending"
 
 # Read-write root: unlike the live ISO there is no union overlay, so it gets
 # room to write into. TRIM lets the card's flash translation layer reuse freed
