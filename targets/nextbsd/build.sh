@@ -298,11 +298,17 @@ fi
 # PKG_CACHE_HOST_DIR (CI): a directory kept across runs that holds the
 # downloaded FreeBSD packages, so the chroot's pkg installs fetch only what
 # changed. Unmounted before the cache is purged from the image below.
+# The chroot runs on the build VM's FreeBSD kernel, so uname -s says FreeBSD
+# and every GNUmakefile that builds a NextBSD-only part (the Sound, Network
+# and Energy backends, Menu, gershwin-session) left it out. NextBSD's uname
+# takes the target OS from UNAME_s.
+CHROOT_ENV="export UNAME_s=NextBSD"
 if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
     mkdir -p "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
     mount -t nullfs "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
 fi
 chroot "$ROOTFS" /bin/sh -eu -c '
+    '"$CHROOT_ENV"'
     '"$FREEBSD_PKG"' git
     git clone --depth 1 -b '"$GERSHWIN_REF"' '"$GERSHWIN_REPO"' /Developer
     cd /Developer
@@ -314,6 +320,8 @@ if [ -n "$XTOOLS" ]; then
     xtools_cc_enter
 fi
 chroot "$ROOTFS" /bin/sh -eu -c '
+    '"$CHROOT_ENV"'
+    [ "$(uname -s)" = NextBSD ]
     cd /Developer
     SHALLOW=1 BRANCH='"$GERSHWIN_BRANCH"' sh Library/Scripts/checkout.sh
     make install

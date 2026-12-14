@@ -86,8 +86,9 @@ jobs:
             .pkgcache
           key: nextbsd-rpi5-dev-${{ github.run_id }}
 
-      # xz -9 runs here on the runner's full CPU count rather than in the VM. .img.xz because Raspberry Pi Imager and balenaEtcher write
-      # it directly and deflate would exceed GitHub's 2 GiB asset limit.
+      # .img.xz because Raspberry Pi Imager and balenaEtcher write it directly
+      # and deflate would exceed GitHub's 2 GiB asset limit. -6, not -9: -9
+      # took 14 of the build's 49 minutes.
       - name: Recompress the image to .img.xz
         run: |
           set -euo pipefail
@@ -95,7 +96,7 @@ jobs:
           zst=(*.img.zst)
           [ ${#zst[@]} -eq 1 ] && [ -f "${zst[0]}" ] || { echo "::error::expected one .img.zst, got: ${zst[*]}"; exit 1; }
           img="${zst[0]%.zst}"
-          zstd -dc "${zst[0]}" | xz -9 -T0 > "$img.xz"
+          zstd -dc "${zst[0]}" | xz -6 -T0 > "$img.xz"
           rm "${zst[0]}"
           size=$(stat -c %s "$img.xz")
           [ "$size" -lt 2147483648 ] || { echo "::error::$img.xz is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }
