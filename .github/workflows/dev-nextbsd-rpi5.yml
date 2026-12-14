@@ -147,7 +147,9 @@ jobs:
   cleanup:
     name: purge run image artifact
     needs: [build, publish]
-    if: ${{ always() }}
+    # Only once the image is on the release; an unpublished build (a PR, a
+    # fork branch) keeps its artifact so the image can be downloaded and tested.
+    if: ${{ always() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
