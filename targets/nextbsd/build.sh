@@ -327,6 +327,7 @@ chroot "$ROOTFS" /bin/sh -eu -c '
     if [ -n "${CCACHE_DIR:-}" ]; then ccache -s; fi
 '
 if [ -n "$XTOOLS" ]; then
+    xtools_assert_aarch64
     xtools_cc_leave
 fi
 if [ -n "${CCACHE_HOST_DIR:-}" ]; then

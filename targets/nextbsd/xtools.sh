@@ -80,6 +80,19 @@ xtools_cc_enter() {
     rm -f "$ROOTFS"/tmp/xtools*
 }
 
+# Every ELF file the swapped compiler produced must be aarch64; an amd64 one
+# would only show up as a crash on the Pi.
+xtools_assert_aarch64() {
+    _bad=$(find "$ROOTFS/System" -type f -print0 | xargs -0 file -N -F '|' \
+        | grep '| *ELF ' | grep -v 'ARM aarch64' || true)
+    if [ -n "$_bad" ]; then
+        echo "ERROR: non-aarch64 ELF files in /System:" >&2
+        echo "$_bad" | head -20 >&2
+        exit 1
+    fi
+    echo "    xtools: $(find "$ROOTFS/System" -type f -print0 | xargs -0 file -N -F '|' | grep -c 'ARM aarch64') aarch64 ELF files in /System, no others"
+}
+
 xtools_cc_leave() {
     for _p in $XTOOLS_CC; do
         rm -f "$ROOTFS$_p"
