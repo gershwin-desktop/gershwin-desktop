@@ -50,8 +50,7 @@ EOF
 # Ask NextBSD to grow / to fill the card on the first boot: launchctl's boot
 # pass grows the slice, the partition and UFS, then removes the file (opt-in,
 # like growfs_enable on FreeBSD; nextbsd/nextbsd#921).
-mkdir -p "$ROOTFS/var/db"
-: > "$ROOTFS/var/db/growfs-pending"
+: > "$ROOTFS/growfs-pending"
 
 # Read-write root: unlike the live ISO there is no union overlay, so it gets
 # room to write into. TRIM lets the card's flash translation layer reuse freed
