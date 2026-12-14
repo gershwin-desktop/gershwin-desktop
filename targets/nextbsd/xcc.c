@@ -5,7 +5,7 @@
  */
 
 /*
- * xtools.sh installs this as cc/clang/c++/clang++ in the aarch64 rootfs.
+ * xtools.sh installs this as clang and clang++ in the aarch64 rootfs.
  * Built static for amd64 so the kernel runs it natively: a shell script
  * wrapper would be an aarch64 /bin/sh, emulated on every compiler call.
  */

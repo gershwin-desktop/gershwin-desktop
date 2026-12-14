@@ -16,7 +16,8 @@
 
 XTOOLS_QEMU=/usr/local/bin/qemu-aarch64-static
 XTOOLS_STASH="$WORK/xtools-stash"
-XTOOLS_CC="cc clang c++ clang++"
+# The names the Gershwin build calls; they come from the llvm package.
+XTOOLS_CC="/usr/local/bin/clang /usr/local/bin/clang++"
 
 # Whole-build setup: every chroot from step 5 on runs aarch64 binaries.
 xtools_qemu_enter() {
@@ -38,7 +39,7 @@ xtools_qemu_leave() {
 }
 
 # Swap the rootfs's clang for the VM's, for the Gershwin build only; the image
-# ships its own aarch64 clang untouched.
+# ships its own aarch64 clang (llvm package) untouched.
 xtools_cc_enter() {
     # The VM's amd64 runtime linker and libraries, read-only; the rootfs's own
     # /lib and /usr/lib are aarch64.
@@ -60,18 +61,18 @@ xtools_cc_enter() {
     cc -static -O2 -Wall -Werror -o "$WORK/xcc" "$CWD/xcc.c"
     rm -rf "$XTOOLS_STASH"
     mkdir -p "$XTOOLS_STASH"
-    for _n in $XTOOLS_CC; do
-        [ -e "$ROOTFS/usr/bin/$_n" ] || { echo "ERROR: the rootfs has no /usr/bin/$_n" >&2; exit 1; }
-        mv "$ROOTFS/usr/bin/$_n" "$XTOOLS_STASH/$_n"
-        cp "$WORK/xcc" "$ROOTFS/usr/bin/$_n"
+    for _p in $XTOOLS_CC; do
+        [ -e "$ROOTFS$_p" ] || { echo "ERROR: the rootfs has no $_p" >&2; exit 1; }
+        mv "$ROOTFS$_p" "$XTOOLS_STASH/${_p##*/}"
+        cp "$WORK/xcc" "$ROOTFS$_p"
     done
 
     # Prove the swapped toolchain produces aarch64 programs that run before
     # the build spends an hour on it.
     printf '#include <stdio.h>\nint main(void){puts("xtools ok");return 0;}\n' > "$ROOTFS/tmp/xtools.c"
     printf '#include <string>\nint main(){std::string s("ok");return s.size()!=2;}\n' > "$ROOTFS/tmp/xtools.cc"
-    chroot "$ROOTFS" cc -o /tmp/xtools /tmp/xtools.c
-    chroot "$ROOTFS" c++ -o /tmp/xtools-cc /tmp/xtools.cc
+    chroot "$ROOTFS" clang -o /tmp/xtools /tmp/xtools.c
+    chroot "$ROOTFS" clang++ -o /tmp/xtools-cc /tmp/xtools.cc
     file "$ROOTFS/tmp/xtools" | grep -q 'ARM aarch64' \
         || { echo "ERROR: the swapped cc did not produce aarch64 code" >&2; exit 1; }
     chroot "$ROOTFS" /tmp/xtools
@@ -80,9 +81,9 @@ xtools_cc_enter() {
 }
 
 xtools_cc_leave() {
-    for _n in $XTOOLS_CC; do
-        rm -f "$ROOTFS/usr/bin/$_n"
-        mv "$XTOOLS_STASH/$_n" "$ROOTFS/usr/bin/$_n"
+    for _p in $XTOOLS_CC; do
+        rm -f "$ROOTFS$_p"
+        mv "$XTOOLS_STASH/${_p##*/}" "$ROOTFS$_p"
     done
     rm -rf "$ROOTFS/nxbt" "$XTOOLS_STASH"
     umount "$ROOTFS/nxb"

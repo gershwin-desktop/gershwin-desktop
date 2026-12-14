@@ -294,17 +294,18 @@ cp /etc/resolv.conf "$ROOTFS/private/etc/resolv.conf"
 if [ -n "$XTOOLS" ]; then
     . "$CWD/xtools.sh"
     xtools_qemu_enter
-    xtools_cc_enter
 fi
 # CCACHE_HOST_DIR (set by the rpi5 lanes): the arm64 build VM runs without KVM,
 # so a cold compile takes hours; the CI keeps a ccache across runs in this host
 # directory. The build calls clang by name, so the ccache masquerade directory
 # first in PATH catches every compile. Nothing of it stays in the image.
 CCACHE_SETUP=:
+CCACHE_ENV=:
 if [ -n "${CCACHE_HOST_DIR:-}" ]; then
     mkdir -p "$CCACHE_HOST_DIR" "$ROOTFS/var/cache/ccache"
     mount -t nullfs "$CCACHE_HOST_DIR" "$ROOTFS/var/cache/ccache"
-    CCACHE_SETUP="$FREEBSD_PKG ccache; export PATH=/usr/local/libexec/ccache:\$PATH CCACHE_DIR=/var/cache/ccache CCACHE_MAXSIZE=3G; ccache -z"
+    CCACHE_ENV="export PATH=/usr/local/libexec/ccache:\$PATH CCACHE_DIR=/var/cache/ccache CCACHE_MAXSIZE=3G"
+    CCACHE_SETUP="$FREEBSD_PKG ccache; $CCACHE_ENV; ccache -z"
 fi
 chroot "$ROOTFS" /bin/sh -eu -c '
     '"$FREEBSD_PKG"' git
@@ -312,6 +313,15 @@ chroot "$ROOTFS" /bin/sh -eu -c '
     git clone --depth 1 -b '"$GERSHWIN_REF"' '"$GERSHWIN_REPO"' /Developer
     cd /Developer
     sh Library/Scripts/bootstrap.sh
+'
+# bootstrap.sh installs the compiler (NextBSD's base has none), so the swap
+# can only happen now.
+if [ -n "$XTOOLS" ]; then
+    xtools_cc_enter
+fi
+chroot "$ROOTFS" /bin/sh -eu -c '
+    '"$CCACHE_ENV"'
+    cd /Developer
     SHALLOW=1 BRANCH='"$GERSHWIN_BRANCH"' sh Library/Scripts/checkout.sh
     make install
     if [ -n "${CCACHE_DIR:-}" ]; then ccache -s; fi
