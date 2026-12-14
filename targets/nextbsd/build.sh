@@ -341,6 +341,16 @@ chroot "$ROOTFS" /bin/sh -c 'chown 5000:5000 /Local/Users/admin'
 # owns the user database, so we leave it entirely to dscli (which also sets
 # the correct /Local ownership; we must not disturb it).
 
+# Menu's Restart... and Shut Down... run /sbin/shutdown as the logged-in user
+# (gershwin-components Menu/SystemActions.m). NextBSD's shutdown(8), like
+# FreeBSD's, is not setuid, so it failed with "shutdown: NOT super-user"
+# (gershwin-desktop/gershwin-components#155). Other systems get the setuid bit
+# from SystemPrepare.sh's set_binary_setuid, which this image build does not
+# run; LoginWindow.sh already covers poweroff, halt and reboot at each start.
+echo "==> setuid on /sbin/shutdown (Menu's Restart... and Shut Down...)"
+[ -x "$ROOTFS/sbin/shutdown" ] || { echo "ERROR: /sbin/shutdown missing from the rootfs" >&2; exit 1; }
+chmod u+s "$ROOTFS/sbin/shutdown"
+
 # purge the pkg cache before makefs bakes the tree in. All three install phases
 # (NextBSD-everything, Gershwin's Bootstrap.sh deps, pkglist.txt) leave the
 # downloaded package tarballs + metadata under /var/cache/pkg in the rootfs;
