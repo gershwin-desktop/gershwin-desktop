@@ -12,6 +12,10 @@
 # targeting aarch64, as poudriere does with native-xtools. Only configure,
 # make, pkg and the like stay emulated; compiling and linking run natively.
 #
+# XTOOLS_CCACHE_HOST_DIR, when set, is a VM directory the CI keeps across
+# runs: compiles then also go through the VM's own (native) ccache, with the
+# cache mounted into the rootfs. Nothing of it stays in the image.
+#
 # In scope from build.sh: ROOTFS WORK CWD.
 
 XTOOLS_QEMU=/usr/local/bin/qemu-aarch64-static
@@ -21,8 +25,8 @@ XTOOLS_CC="/usr/local/bin/clang /usr/local/bin/clang++"
 
 # Whole-build setup: every chroot from step 5 on runs aarch64 binaries.
 xtools_qemu_enter() {
-    for _t in "$XTOOLS_QEMU" /usr/local/bin/patchelf; do
-        [ -x "$_t" ] || { echo "ERROR: $_t missing; the VM needs qemu-user-static and patchelf" >&2; exit 1; }
+    for _t in "$XTOOLS_QEMU" /usr/local/bin/patchelf ${XTOOLS_CCACHE_HOST_DIR:+/usr/local/bin/ccache}; do
+        [ -x "$_t" ] || { echo "ERROR: $_t missing; the VM needs qemu-user-static, patchelf (and ccache)" >&2; exit 1; }
     done
     service qemu_user_static onestart
     binmiscctl list | grep -q "$XTOOLS_QEMU" \
@@ -49,16 +53,39 @@ xtools_cc_enter() {
     # because it also covers the libraries' own dependencies; otherwise rtld
     # falls back to the rootfs's hints and loads aarch64 libc.
     mkdir -p "$ROOTFS/nxbt/usr/bin" "$ROOTFS/nxbt/usr/lib"
-    for _t in clang ld.lld; do
-        cp "$(realpath "/usr/bin/$_t")" "$ROOTFS/nxbt/usr/bin/$_t"
-        patchelf --set-interpreter /nxb/libexec/ld-elf.so.1 \
-            --force-rpath --set-rpath /nxb/lib:/nxb/usr/lib "$ROOTFS/nxbt/usr/bin/$_t"
+    _tools="/usr/bin/clang /usr/bin/ld.lld"
+    _cflags=
+    if [ -n "${XTOOLS_CCACHE_HOST_DIR:-}" ]; then
+        _tools="$_tools /usr/local/bin/ccache"
+        _cflags=-DXCC_CCACHE
+    fi
+    for _t in $_tools; do
+        _d="$ROOTFS/nxbt/usr/bin/${_t##*/}"
+        cp "$(realpath "$_t")" "$_d"
+        patchelf --set-interpreter /nxb/libexec/ld-elf.so.1 --force-rpath \
+            --set-rpath /nxb/lib:/nxb/usr/lib:/nxb/usr/local/lib "$_d"
     done
     ln -s ld.lld "$ROOTFS/nxbt/usr/bin/ld"
+    # ccache passes clang the compiler path as argv[0], and clang takes C++
+    # mode from that name.
+    ln -s clang "$ROOTFS/nxbt/usr/bin/clang++"
     # clang finds its headers relative to its own path.
     ln -s /nxb/usr/lib/clang "$ROOTFS/nxbt/usr/lib/clang"
+    if [ -n "${XTOOLS_CCACHE_HOST_DIR:-}" ]; then
+        mkdir -p "$XTOOLS_CCACHE_HOST_DIR" "$ROOTFS/var/cache/xccache"
+        mount -t nullfs "$XTOOLS_CCACHE_HOST_DIR" "$ROOTFS/var/cache/xccache"
+        # The clang copy is new every run, so ccache's default mtime compiler
+        # check would always miss; the sources come from a fresh clone, so
+        # header mtimes would rule out direct mode.
+        {
+            echo "compiler_check = string:$(/usr/bin/clang --version | head -1)"
+            echo "sloppiness = include_file_mtime,include_file_ctime,time_macros"
+            echo "max_size = 5G"
+        } > "$XTOOLS_CCACHE_HOST_DIR/ccache.conf"
+        CCACHE_DIR="$XTOOLS_CCACHE_HOST_DIR" ccache -z
+    fi
 
-    cc -static -O2 -Wall -Werror -o "$WORK/xcc" "$CWD/xcc.c"
+    cc -static -O2 -Wall -Werror $_cflags -o "$WORK/xcc" "$CWD/xcc.c"
     rm -rf "$XTOOLS_STASH"
     mkdir -p "$XTOOLS_STASH"
     for _p in $XTOOLS_CC; do
@@ -94,6 +121,11 @@ xtools_assert_aarch64() {
 }
 
 xtools_cc_leave() {
+    if [ -n "${XTOOLS_CCACHE_HOST_DIR:-}" ]; then
+        CCACHE_DIR="$XTOOLS_CCACHE_HOST_DIR" ccache -s
+        umount "$ROOTFS/var/cache/xccache"
+        rmdir "$ROOTFS/var/cache/xccache"
+    fi
     for _p in $XTOOLS_CC; do
         rm -f "$ROOTFS$_p"
         mv "$XTOOLS_STASH/${_p##*/}" "$ROOTFS$_p"

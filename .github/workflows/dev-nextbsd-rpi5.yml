@@ -41,6 +41,19 @@ jobs:
             echo "ref=main" >> "$GITHUB_OUTPUT"; echo "gershwin-developer: no dev branch, using main"
           fi
 
+      # Kept across runs: the native ccache (.xccache) and the downloaded
+      # FreeBSD packages of the chroot (.pkgcache); see build.sh and xtools.sh.
+      - name: Restore build caches
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .xccache
+            .pkgcache
+          key: nextbsd-rpi5-dev-${{ github.run_id }}
+          restore-keys: |
+            nextbsd-rpi5-dev-
+            nextbsd-rpi5-
+
       - name: Build image inside FreeBSD amd64 VM (qemu-user + native clang)
         uses: vmactions/freebsd-vm@v1
         with:
@@ -51,17 +64,27 @@ jobs:
           cpu: 4
           mem: 8192
           prepare: |
-            pkg install -y git qemu-user-static patchelf
+            pkg install -y git qemu-user-static patchelf ccache
           run: |
             export TARGET_ARCH=arm64
             export BOARD=rpi5
             export CHANNEL=dev
             export GERSHWIN_REF=${{ steps.gd.outputs.ref }}
             export GERSHWIN_BRANCH=dev
+            export XTOOLS_CCACHE_HOST_DIR="$PWD/.xccache"
+            export PKG_CACHE_HOST_DIR="$PWD/.pkgcache"
             set -e
             /bin/sh ./targets/nextbsd/build.sh
             mkdir -p out
             cp /usr/local/gon-build/iso/*.img.zst out/
+
+      - name: Save build caches
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .xccache
+            .pkgcache
+          key: nextbsd-rpi5-dev-${{ github.run_id }}
 
       # xz -9 runs here on the runner's full CPU count rather than in the VM. .img.xz because Raspberry Pi Imager and balenaEtcher write
       # it directly and deflate would exceed GitHub's 2 GiB asset limit.

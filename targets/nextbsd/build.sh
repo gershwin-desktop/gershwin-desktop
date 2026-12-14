@@ -295,6 +295,13 @@ if [ -n "$XTOOLS" ]; then
     . "$CWD/xtools.sh"
     xtools_qemu_enter
 fi
+# PKG_CACHE_HOST_DIR (CI): a directory kept across runs that holds the
+# downloaded FreeBSD packages, so the chroot's pkg installs fetch only what
+# changed. Unmounted before the cache is purged from the image below.
+if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
+    mkdir -p "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
+    mount -t nullfs "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
+fi
 chroot "$ROOTFS" /bin/sh -eu -c '
     '"$FREEBSD_PKG"' git
     git clone --depth 1 -b '"$GERSHWIN_REF"' '"$GERSHWIN_REPO"' /Developer
@@ -389,6 +396,11 @@ chroot "$ROOTFS" /bin/sh -c 'chown 5000:5000 /Local/Users/admin'
 # nothing needs them at runtime, and they otherwise go straight into the
 # compressed image. Run in the chroot (devfs still mounted from step 5) so pkg
 # operates on the rootfs's own db/cache.
+if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
+    # Packages newer runs no longer use would pile up in the CI cache.
+    chroot "$ROOTFS" /bin/sh -eu -c 'pkg clean -y'
+    umount "$ROOTFS/var/cache/pkg"
+fi
 echo "==> pkg clean: purge cached package tarballs from the rootfs"
 chroot "$ROOTFS" /bin/sh -eu -c 'pkg clean -ay' || true
 
