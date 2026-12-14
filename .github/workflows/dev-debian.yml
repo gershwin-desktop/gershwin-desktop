@@ -12,7 +12,7 @@ on:
     branches: [main]
     paths: ['targets/debian/**', '.github/actions/**', '.github/workflows/dev-debian.yml']
   pull_request:
-    paths: ['targets/debian/**', '.github/actions/**', '.github/workflows/dev-debian.yml']
+    paths: ['targets/debian/**', '.github/actions/**', '.github/workflows/dev-debian.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:

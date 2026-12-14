@@ -11,7 +11,7 @@ on:
     branches: [main]
     paths: ['targets/freebsd/**', '.github/actions/**', '.github/workflows/rc-freebsd.yml']
   pull_request:
-    paths: ['targets/freebsd/**', '.github/actions/**', '.github/workflows/rc-freebsd.yml']
+    paths: ['targets/freebsd/**', '.github/actions/**', '.github/workflows/rc-freebsd.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:

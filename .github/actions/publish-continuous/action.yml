@@ -10,8 +10,14 @@ inputs:
     description: Rolling release tag to publish to (e.g. continuous-nextbsd).
     required: true
   assets-dir:
-    description: Directory holding the built *.iso asset(s).
+    description: Directory holding the built image asset(s).
     required: true
+  asset-glob:
+    description: >
+      Glob (in assets-dir) matching the image to publish, of the form
+      '*<suffix>'. The Raspberry Pi lane publishes '*.img.xz'.
+    required: false
+    default: '*.iso'
   screenshot:
     description: >
       Path to the gate's screenshot (gershwin-on-<flavor>.png). It is RENAMED to
@@ -41,10 +47,12 @@ runs:
         TAG='${{ inputs.tag }}'
         cd "${{ inputs.assets-dir }}"
 
-        isos=(*.iso)
-        [ ${#isos[@]} -gt 0 ] || { echo "::error::no *.iso in ${{ inputs.assets-dir }}"; ls -laR .; exit 1; }
+        glob='${{ inputs.asset-glob }}'
+        case "$glob" in '*'?*) ;; *) echo "::error::asset-glob must be '*<suffix>', got '$glob'"; exit 1 ;; esac
+        isos=($glob)
+        [ ${#isos[@]} -gt 0 ] || { echo "::error::no $glob in ${{ inputs.assets-dir }}"; ls -laR .; exit 1; }
         iso_name="${isos[0]}"
-        iso_base="${iso_name%.iso}"
+        iso_base="${iso_name%"${glob#\*}"}"
 
         # The screenshot is renamed to match the ISO exactly (same stem, .png), so
         # it rotates WITH the ISO — new one uploaded first, old one pruned after.

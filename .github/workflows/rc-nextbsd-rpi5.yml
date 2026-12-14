@@ -1,0 +1,144 @@
+name: rc-nextbsd-rpi5
+
+# Raspberry Pi 5 SD card image of the NextBSD flavor (targets/nextbsd/build.sh
+# with BOARD=rpi5): same rootfs as the ISO, packaged as an .img.xz.
+#
+# Gershwin is compiled inside the image's aarch64 chroot. GitHub's arm64
+# runner offers no KVM, and a fully emulated aarch64 VM needs over five hours,
+# so the build VM is amd64 (with KVM): it runs the chroot through qemu-user and
+# compiles with its own clang targeting aarch64 (targets/nextbsd/xtools.sh).
+#
+# No boot + screenshot gate: qemu does not emulate this board (NextBSD's own
+# rpi5 image is not boot tested by CI either), so publish depends on the build.
+
+on:
+  push:
+    branches: [main]
+    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd-rpi5.yml']
+  pull_request:
+    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd-rpi5.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (nextbsd rpi5 arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/free-disk
+
+      # Kept across runs: the native ccache (.xccache) and the downloaded
+      # FreeBSD packages of the chroot (.pkgcache); see build.sh and xtools.sh.
+      - name: Restore build caches
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .xccache
+            .pkgcache
+          key: nextbsd-rpi5-rc-${{ github.run_id }}
+          restore-keys: |
+            nextbsd-rpi5-rc-
+            nextbsd-rpi5-
+
+      - name: Build image inside FreeBSD amd64 VM (qemu-user + native clang)
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "15.1"
+          usesh: true
+          sync: rsync
+          copyback: true
+          cpu: 4
+          mem: 8192
+          prepare: |
+            pkg install -y git qemu-user-static patchelf ccache
+          run: |
+            export TARGET_ARCH=arm64
+            export BOARD=rpi5
+            export CHANNEL=rc
+            export GERSHWIN_REF=main
+            export XTOOLS_CCACHE_HOST_DIR="$PWD/.xccache"
+            export PKG_CACHE_HOST_DIR="$PWD/.pkgcache"
+            set -e
+            /bin/sh ./targets/nextbsd/build.sh
+            mkdir -p out
+            cp /usr/local/gon-build/iso/*.img.zst out/
+
+      - name: Save build caches
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .xccache
+            .pkgcache
+          key: nextbsd-rpi5-rc-${{ github.run_id }}
+
+      # .img.xz because Raspberry Pi Imager and balenaEtcher write it directly
+      # and deflate would exceed GitHub's 2 GiB asset limit. -9 although it
+      # takes about 14 minutes: -6 saved 5 of them but grew the image by
+      # more than 100 MB.
+      - name: Recompress the image to .img.xz
+        run: |
+          set -euo pipefail
+          cd out
+          zst=(*.img.zst)
+          [ ${#zst[@]} -eq 1 ] && [ -f "${zst[0]}" ] || { echo "::error::expected one .img.zst, got: ${zst[*]}"; exit 1; }
+          img="${zst[0]%.zst}"
+          zstd -dc "${zst[0]}" | xz -9 -T0 > "$img.xz"
+          rm "${zst[0]}"
+          size=$(stat -c %s "$img.xz")
+          [ "$size" -lt 2147483648 ] || { echo "::error::$img.xz is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }
+          ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gershwin-nextbsd-rpi5
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: publish nextbsd-rpi5-rc
+    needs: [build]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-nextbsd-rpi5
+          path: dist
+
+      - uses: ./.github/actions/publish-continuous
+        with:
+          tag: nextbsd-rpi5-rc
+          title: NextBSD Raspberry Pi 5 (rc)
+          assets-dir: dist
+          asset-glob: '*.img.xz'
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  cleanup:
+    name: purge run image artifact
+    needs: [build, publish]
+    # Only once the image is on the release; an unpublished build (a PR, a
+    # fork branch) keeps its artifact so the image can be downloaded and tested.
+    if: ${{ always() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this run's image artifact (job handoff only; the image is on the release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | .id' \
+          | while read -r id; do
+              gh api -X DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id" \
+                && echo "deleted artifact $id"
+            done

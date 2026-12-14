@@ -19,6 +19,27 @@
 set -eu
 
 ARCH=${TARGET_ARCH:-amd64}
+# BOARD=rpi5 builds the same rootfs but packages it as a Raspberry Pi 5 SD
+# card image (rpi5-image.sh) instead of a live ISO. Gershwin is compiled in
+# the arm64 chroot: natively in an arm64 VM, or in an amd64 VM through
+# qemu-user with the VM's own clang as cross compiler (xtools.sh).
+BOARD=${BOARD:-}
+XTOOLS=
+case "$BOARD" in
+  "") ;;
+  rpi5)
+    case "$ARCH" in
+      arm64|aarch64) ;;
+      *) echo "ERROR: BOARD=rpi5 needs TARGET_ARCH=arm64, got $ARCH" >&2; exit 1 ;;
+    esac
+    case "$(uname -m)" in
+      arm64) ;;
+      amd64) XTOOLS=1 ;;
+      *) echo "ERROR: BOARD=rpi5 needs an arm64 or amd64 build VM, this one is $(uname -m)" >&2; exit 1 ;;
+    esac
+    ;;
+  *) echo "ERROR: unknown BOARD=$BOARD (known: rpi5)" >&2; exit 1 ;;
+esac
 FREEBSD_VERSION=${FREEBSD_VERSION:-15.1}
 LABEL=GERSHWIN
 CWD=$(cd "$(dirname "$0")" && pwd)
@@ -270,14 +291,44 @@ echo "==> chroot build: Gershwin -> /System"
 # several hundred MB that git packs keep incompressible (see checkout.sh).
 mount -t devfs devfs "$ROOTFS/dev"
 cp /etc/resolv.conf "$ROOTFS/private/etc/resolv.conf"
+if [ -n "$XTOOLS" ]; then
+    . "$CWD/xtools.sh"
+    xtools_qemu_enter
+fi
+# PKG_CACHE_HOST_DIR (CI): a directory kept across runs that holds the
+# downloaded FreeBSD packages, so the chroot's pkg installs fetch only what
+# changed. Unmounted before the cache is purged from the image below.
+# The chroot runs on the build VM's FreeBSD kernel, so uname -s says FreeBSD
+# and every GNUmakefile that builds a NextBSD-only part (the Sound, Network
+# and Energy backends, Menu, gershwin-session) left it out. NextBSD's uname
+# takes the target OS from UNAME_s.
+CHROOT_ENV="export UNAME_s=NextBSD"
+if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
+    mkdir -p "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
+    mount -t nullfs "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
+fi
 chroot "$ROOTFS" /bin/sh -eu -c '
+    '"$CHROOT_ENV"'
     '"$FREEBSD_PKG"' git
     git clone --depth 1 -b '"$GERSHWIN_REF"' '"$GERSHWIN_REPO"' /Developer
     cd /Developer
     sh Library/Scripts/bootstrap.sh
+'
+# bootstrap.sh installs the compiler (NextBSD's base has none), so the swap
+# can only happen now.
+if [ -n "$XTOOLS" ]; then
+    xtools_cc_enter
+fi
+chroot "$ROOTFS" /bin/sh -eu -c '
+    '"$CHROOT_ENV"'
+    [ "$(uname -s)" = NextBSD ]
+    cd /Developer
     SHALLOW=1 BRANCH='"$GERSHWIN_BRANCH"' sh Library/Scripts/checkout.sh
     make install
 '
+if [ -n "$XTOOLS" ]; then
+    xtools_cc_leave
+fi
 [ -d "$ROOTFS/System/Library" ] || { echo "ERROR: /System was not produced" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
@@ -290,13 +341,18 @@ chroot "$ROOTFS" /bin/sh -eu -c '
 #    package's post-install scripts run natively; pkg resolves the full closure
 #    from the FreeBSD repo configured in step 3 (as $FREEBSD_PKG, see there).
 # ---------------------------------------------------------------------------
-if [ -f "$CWD/pkglist.txt" ]; then
-    EXTRA_PKGS=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$CWD/pkglist.txt" | tr '\n' ' ')
-    if [ -n "$EXTRA_PKGS" ]; then
-        echo "==> installing pkglist.txt runtime prerequisites: $EXTRA_PKGS"
-        chroot "$ROOTFS" /bin/sh -eu -c "$FREEBSD_PKG $EXTRA_PKGS"
-    fi
-fi
+# pkglist.txt is installed on every arch, pkglist-<pkg arch>.txt adds what
+# FreeBSD builds for this arch only (the X server set differs between amd64
+# and aarch64).
+for _l in "$CWD/pkglist.txt" "$CWD/pkglist-${ABIARCH}.txt"; do
+    [ -f "$_l" ] || { echo "ERROR: $_l is missing" >&2; exit 1; }
+done
+PKGLIST_NAMES="$WORK/pkglist-names.txt"
+cat "$CWD/pkglist.txt" "$CWD/pkglist-${ABIARCH}.txt" \
+    | sed -e 's/#.*//' -e '/^[[:space:]]*$/d' > "$PKGLIST_NAMES"
+EXTRA_PKGS=$(tr '\n' ' ' < "$PKGLIST_NAMES")
+echo "==> installing pkglist.txt + pkglist-${ABIARCH}.txt runtime prerequisites: $EXTRA_PKGS"
+chroot "$ROOTFS" /bin/sh -eu -c "$FREEBSD_PKG $EXTRA_PKGS"
 
 # ---------------------------------------------------------------------------
 # 7. Gershwin launchd overlay: loginwindow/gdomap + the D-Bus system
@@ -347,6 +403,11 @@ chroot "$ROOTFS" /bin/sh -c 'chown 5000:5000 /Local/Users/admin'
 # nothing needs them at runtime, and they otherwise go straight into the
 # compressed image. Run in the chroot (devfs still mounted from step 5) so pkg
 # operates on the rootfs's own db/cache.
+if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
+    # Packages newer runs no longer use would pile up in the CI cache.
+    chroot "$ROOTFS" /bin/sh -eu -c 'pkg clean -y'
+    umount "$ROOTFS/var/cache/pkg"
+fi
 echo "==> pkg clean: purge cached package tarballs from the rootfs"
 chroot "$ROOTFS" /bin/sh -eu -c 'pkg clean -ay' || true
 
@@ -392,9 +453,16 @@ chown -R 0:0 "$ROOTFS/System/Library/LaunchDaemons"
 # pkglist.txt entries must have survived the Gershwin build as well.
 echo "==> asserting base and pkglist.txt packages survived the build"
 assert_pkgs_installed "$BASE_PKGS"
-if [ -f "$CWD/pkglist.txt" ]; then
-    sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$CWD/pkglist.txt" > "$WORK/pkglist-names.txt"
-    assert_pkgs_installed "$WORK/pkglist-names.txt"
+assert_pkgs_installed "$PKGLIST_NAMES"
+
+# The Raspberry Pi 5 lane packages this same rootfs as an SD card image instead
+# of a live ISO; everything above is shared.
+if [ "$BOARD" = rpi5 ]; then
+    if [ -n "$XTOOLS" ]; then
+        xtools_qemu_leave
+    fi
+    . "$CWD/rpi5-image.sh"
+    exit 0
 fi
 
 # ---------------------------------------------------------------------------

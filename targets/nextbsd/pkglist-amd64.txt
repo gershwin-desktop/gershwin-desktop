@@ -1,0 +1,8 @@
+# amd64-only runtime packages, installed together with pkglist.txt.
+#
+# xlibre-minimal is the X server set the amd64 image has always used; FreeBSD
+# does not build it for aarch64. vmmouse and vesa are x86-only drivers (VMs and
+# BIOS/VESA framebuffers).
+xlibre-minimal
+xlibre-xf86-input-vmmouse
+xlibre-xf86-video-vesa
