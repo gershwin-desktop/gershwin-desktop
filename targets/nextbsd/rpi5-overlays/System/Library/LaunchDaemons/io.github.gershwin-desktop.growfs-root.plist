@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Raspberry Pi image only: grow the root file system to fill the card on the
+  first boot (growfs-root.sh). Later boots stop at the script's marker file.
+  launchd starts jobs without an order, so this runs alongside the login
+  window; growing UFS online is safe while the system is in use.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.github.gershwin-desktop.growfs-root</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>/System/Library/Scripts/growfs-root.sh</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardErrorPath</key>
+    <string>/var/log/growfs-root.stderr</string>
+</dict>
+</plist>
