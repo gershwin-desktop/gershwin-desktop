@@ -1,15 +1,17 @@
 name: dev-nextbsd-rpi5
 
-# Raspberry Pi 5 SD card image of the NextBSD flavor (targets/nextbsd/build.sh
-# with BOARD=rpi5): same rootfs as the ISO, packaged as an .img.xz.
+# The aarch64 builds of the NextBSD flavor (targets/nextbsd/build.sh with
+# BOARD=rpi5): one rootfs, packaged as a live ISO for UEFI machines (qemu virt,
+# virtual machines on arm64 hosts) and as a Raspberry Pi SD card image (.img.xz).
 #
 # Gershwin is compiled inside the image's aarch64 chroot. GitHub's arm64
 # runner offers no KVM, and a fully emulated aarch64 VM needs over five hours,
 # so the build VM is amd64 (with KVM): it runs the chroot through qemu-user and
 # compiles with its own clang targeting aarch64 (targets/nextbsd/xtools.sh).
 #
-# No boot + screenshot gate: qemu does not emulate this board (NextBSD's own
-# rpi5 image is not boot tested by CI either), so publish depends on the build.
+# No boot + screenshot gate: qemu does not emulate the Pi (NextBSD's own rpi5
+# image is not boot tested by CI either), and the screenshot gate is amd64
+# only so far, so publish depends on the build.
 
 on:
   push:
@@ -76,7 +78,7 @@ jobs:
             set -e
             /bin/sh ./targets/nextbsd/build.sh
             mkdir -p out
-            cp /usr/local/gon-build/iso/*.img.zst out/
+            cp /usr/local/gon-build/iso/*.img.zst /usr/local/gon-build/iso/*.iso out/
 
       - name: Save build caches
         uses: actions/cache/save@v4
@@ -101,12 +103,23 @@ jobs:
           rm "${zst[0]}"
           size=$(stat -c %s "$img.xz")
           [ "$size" -lt 2147483648 ] || { echo "::error::$img.xz is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }
+          iso=(*.iso)
+          [ ${#iso[@]} -eq 1 ] && [ -f "${iso[0]}" ] || { echo "::error::expected one .iso, got: ${iso[*]}"; exit 1; }
+          size=$(stat -c %s "${iso[0]}")
+          [ "$size" -lt 2147483648 ] || { echo "::error::${iso[0]} is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }
           ls -lh
 
       - uses: actions/upload-artifact@v4
         with:
           name: gershwin-nextbsd-rpi5
-          path: out
+          path: out/*.img.xz
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gershwin-nextbsd-aarch64-iso
+          path: out/*.iso
           retention-days: 1
           if-no-files-found: error
 
@@ -132,12 +145,36 @@ jobs:
           asset-glob: '*.img.xz'
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  # The live ISO for every other aarch64 machine (UEFI, e.g. qemu virt), built
+  # from the same rootfs; its own release, like the x86_64 ISO's.
+  publish-iso:
+    name: publish nextbsd-aarch64-dev
+    needs: [build]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-nextbsd-aarch64-iso
+          path: dist
+
+      - uses: ./.github/actions/publish-continuous
+        with:
+          tag: nextbsd-aarch64-dev
+          title: NextBSD aarch64 (dev)
+          assets-dir: dist
+          asset-glob: '*.iso'
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   cleanup:
     name: purge run image artifact
-    needs: [build, publish]
-    # Only once the image is on the release; an unpublished build (a PR, a
-    # fork branch) keeps its artifact so the image can be downloaded and tested.
-    if: ${{ always() && needs.publish.result == 'success' }}
+    needs: [build, publish, publish-iso]
+    # Only once both are on their releases; an unpublished build (a PR, a
+    # fork branch) keeps its artifacts so they can be downloaded and tested.
+    if: ${{ always() && needs.publish.result == 'success' && needs.publish-iso.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
