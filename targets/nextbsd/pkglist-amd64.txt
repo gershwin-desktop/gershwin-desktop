@@ -6,3 +6,30 @@
 xlibre-minimal
 xlibre-xf86-input-vmmouse
 xlibre-xf86-video-vesa
+
+# X11 (XLibre) — the SAME minimal set nextbsd-redux/nextbsd used to bundle
+# (nextbsd commit 1883bd8/a4d344a, dropped in 3564c03 when its base went lean).
+# A minimal X server + laptop/VM input+video drivers so the desktop can start;
+# NOT the full xlibre/xorg metaport.
+xlibre-xf86-input-evdev
+xlibre-xf86-input-joystick
+xlibre-xf86-input-keyboard
+xlibre-xf86-input-mouse
+xlibre-xf86-input-synaptics
+xlibre-xf86-video-scfb
+
+# Mesa DRI drivers (swrast + hardware, e.g. i915/iris) — the GL implementation
+# behind /usr/local/lib/dri/*_dri.so. Gershwin's Bootstrap.sh pulls mesa-libs
+# (libGL/libEGL/libgbm) but mesa-libs does NOT depend on mesa-dri, so without
+# this the X server logs "AIGLX error: dlopen of .../swrast_dri.so failed" and
+# "GLX: no usable GL providers", leaving the desktop with no working OpenGL.
+mesa-dri
+
+# Needed for Energy prefPane
+xset
+
+# Needed for Keyboard prefPane
+setxkbmap
+
+# Needed for Mouse prefPane
+xinput
