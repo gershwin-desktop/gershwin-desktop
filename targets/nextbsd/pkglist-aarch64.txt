@@ -1,6 +1,7 @@
-# aarch64-only runtime packages, installed together with pkglist.txt.
+# aarch64-only runtime packages from the FreeBSD repository, installed together
+# with pkglist.txt.
 #
-# FreeBSD builds no xlibre-minimal for aarch64, so the server comes from
-# xlibre-server (/usr/local/bin/X, including the modesetting driver the
-# Raspberry Pi 5 uses through VideoCore6KMS).
-xlibre-server
+# None for the X server and Mesa: the aarch64 image takes them, with the
+# drivers for the Raspberry Pi 5 GPU, the input drivers and the xset,
+# setxkbmap and xinput tools, from the NextBSD-xlibre package (build.sh).
+# FreeBSD's xlibre-server and mesa-dri are built without those drivers.

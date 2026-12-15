@@ -162,15 +162,19 @@ $PKG install -y NextBSD-everything
 # the eviction check below covers it, and step 8 copies /boot onto the ISO.
 $PKG install -y NextBSD-bootloader-gershwin
 [ -f "$ROOTFS/boot/loader.conf.d/bootsplash.conf" ] || { echo "ERROR: NextBSD-bootloader-gershwin installed no /boot/loader.conf.d/bootsplash.conf" >&2; exit 1; }
-# The Raspberry Pi 5 GPU needs Mesa's v3d and vc4 drivers. FreeBSD's mesa-libs
-# and mesa-dri (pulled in later by xlibre-server) are built without them, so
-# X would refuse glamor on llvmpipe and draw everything on the CPU (Xorg at 25%
-# of a core on an idle desktop). The NextBSD packages install into /usr/X11,
-# which the X server's libGL and libgbm resolve ahead of /usr/local, so both
-# sets can coexist. Installed here, before BASE_PKGS is recorded, so the
-# eviction check below covers them.
+# The aarch64 image takes the X server and Mesa from the NextBSD repository.
+# FreeBSD's xlibre-server, mesa-libs and mesa-dri are built without the
+# Raspberry Pi 5 GPU drivers (v3d, vc4), so X refused glamor on llvmpipe and
+# drew everything on the CPU (Xorg at 25% of a core on an idle desktop).
+# NextBSD-xlibre brings NextBSD-mesa, NextBSD-mesa-x11 and NextBSD-xlibs, and
+# ships the input drivers and the xset, setxkbmap and xinput tools that
+# pkglist.txt lists for amd64. It installs into /usr/X11, which LoginWindow
+# tries first, and FreeBSD libraries pulled in by Gershwin's dependencies stay
+# beside it without conflicts. Installed here, before BASE_PKGS is recorded, so
+# the eviction check below covers it.
 if [ "$ABIARCH" = aarch64 ]; then
-    $PKG install -y NextBSD-mesa NextBSD-mesa-x11
+    $PKG install -y NextBSD-xlibre
+    [ -x "$ROOTFS/usr/X11/bin/Xorg" ] || { echo "ERROR: NextBSD-xlibre installed no /usr/X11/bin/Xorg" >&2; exit 1; }
     [ -f "$ROOTFS/usr/X11/lib/dri/v3d_dri.so" ] || { echo "ERROR: NextBSD-mesa installed no v3d_dri.so" >&2; exit 1; }
 fi
 
