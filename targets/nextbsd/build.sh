@@ -162,6 +162,17 @@ $PKG install -y NextBSD-everything
 # the eviction check below covers it, and step 8 copies /boot onto the ISO.
 $PKG install -y NextBSD-bootloader-gershwin
 [ -f "$ROOTFS/boot/loader.conf.d/bootsplash.conf" ] || { echo "ERROR: NextBSD-bootloader-gershwin installed no /boot/loader.conf.d/bootsplash.conf" >&2; exit 1; }
+# The Raspberry Pi 5 GPU needs Mesa's v3d and vc4 drivers. FreeBSD's mesa-libs
+# and mesa-dri (pulled in later by xlibre-server) are built without them, so
+# X would refuse glamor on llvmpipe and draw everything on the CPU (Xorg at 25%
+# of a core on an idle desktop). The NextBSD packages install into /usr/X11,
+# which the X server's libGL and libgbm resolve ahead of /usr/local, so both
+# sets can coexist. Installed here, before BASE_PKGS is recorded, so the
+# eviction check below covers them.
+if [ "$ABIARCH" = aarch64 ]; then
+    $PKG install -y NextBSD-mesa NextBSD-mesa-x11
+    [ -f "$ROOTFS/usr/X11/lib/dri/v3d_dri.so" ] || { echo "ERROR: NextBSD-mesa installed no v3d_dri.so" >&2; exit 1; }
+fi
 
 # Record exactly what NextBSD-everything laid down, so the pre-makefs check below
 # can prove none of it was evicted by the later Gershwin/pkglist.txt transactions.
