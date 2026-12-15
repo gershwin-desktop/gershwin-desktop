@@ -26,7 +26,7 @@ jobs:
   build:
     name: build (nextbsd rpi5 arm64)
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 

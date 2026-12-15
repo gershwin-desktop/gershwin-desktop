@@ -23,7 +23,7 @@ RPI_DTBS="bcm2712-rpi-5-b bcm2712d0-rpi-5-b bcm2712-d-rpi-5-b bcm2712-rpi-500
 KERNEL8_URL=https://github.com/nextbsd/nextbsd-kernel/releases/download/continuous/rpi500-kernel8-arm64.img
 UBOOT_URL=https://github.com/nextbsd/nextbsd-kernel-extensions/releases/download/continuous-u-boot
 OVERLAYS_URL=https://github.com/nextbsd/nextbsd-kernel-extensions-graphics/releases/download/continuous/rpi5-overlays.tar.gz
-IMG_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-rpi5.img"
+IMG_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-aarch64-rpi.img"
 ALIGN=4194304
 
 # First 4 bytes of a flattened device tree; the firmware silently skips a blob
@@ -133,7 +133,11 @@ if [ "$_magic" != 19540119 ] || [ -z "$UFSID" ] || [ "$UFSID" = 0000000000000000
     echo "ERROR: no UFS2 superblock in rootfs.ufs (magic ${_magic:-none})" >&2
     exit 1
 fi
-echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30" > "$BOOTSTAGE/cmdline.txt"
+# bootsplash_style=grey: the grey splash LoginWindow takes over from. The
+# NextBSD-bootloader-gershwin package sets it in loader.conf.d, which no
+# loader reads on this path; a name=value here becomes a kenv variable, which
+# is where the kernel looks for it.
+echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30 bootsplash_style=grey" > "$BOOTSTAGE/cmdline.txt"
 
 # sectors_per_cluster=1 keeps makefs above the cluster count that makes it
 # FAT32; it would silently fall back to FAT16, which the bootloader ignores.
