@@ -19,8 +19,9 @@
 set -eu
 
 ARCH=${TARGET_ARCH:-amd64}
-# BOARD=rpi5 builds the same rootfs but packages it as a Raspberry Pi 5 SD
-# card image (rpi5-image.sh) instead of a live ISO. Gershwin is compiled in
+# BOARD=rpi5 builds the same rootfs as an aarch64 live ISO (for UEFI machines
+# such as qemu virt) and then as a Raspberry Pi SD card image (rpi5-image.sh).
+# Gershwin is compiled in
 # the arm64 chroot: natively in an arm64 VM, or in an amd64 VM through
 # qemu-user with the VM's own clang as cross compiler (xtools.sh).
 BOARD=${BOARD:-}
@@ -455,14 +456,9 @@ echo "==> asserting base and pkglist.txt packages survived the build"
 assert_pkgs_installed "$BASE_PKGS"
 assert_pkgs_installed "$PKGLIST_NAMES"
 
-# The Raspberry Pi 5 lane packages this same rootfs as an SD card image instead
-# of a live ISO; everything above is shared.
-if [ "$BOARD" = rpi5 ]; then
-    if [ -n "$XTOOLS" ]; then
-        xtools_qemu_leave
-    fi
-    . "$CWD/rpi5-image.sh"
-    exit 0
+# The build's qemu-user binary must not end up on the media.
+if [ -n "$XTOOLS" ]; then
+    xtools_qemu_leave
 fi
 
 # ---------------------------------------------------------------------------
@@ -713,7 +709,19 @@ tar -xJf "$WORK/src.txz" -C "$SRC"
 MKISO=$(find "$SRC" -path "*/release/${ARCH}/mkisoimages.sh" 2>/dev/null | head -1)
 [ -n "$MKISO" ] || { echo "ERROR: mkisoimages.sh not found in src.txz" >&2; exit 1; }
 
-echo "==> mkisoimages.sh: bootable cd9660 (BIOS + UEFI)"
-sh "$MKISO" -b "$LABEL" "$OUT/$ISO_NAME" "$ISOROOT"
+# TARGET: mkisoimages.sh names the ESP's fallback loader after
+# ${TARGET:-$(uname -m)}; without it an aarch64 ISO built in the amd64 VM gets
+# bootx64.efi and no arm64 firmware boots it (nextbsd/nextbsd#360).
+echo "==> mkisoimages.sh: bootable cd9660"
+env TARGET="$ARCH" sh "$MKISO" -b "$LABEL" "$OUT/$ISO_NAME" "$ISOROOT"
 ls -lh "$OUT/$ISO_NAME"
 echo "==> DONE: $ISO_NAME"
+
+# After the ISO: rpi5-image.sh adds Pi-only settings to the rootfs (the
+# kernel.RPI5 loader choice, the grow flag) that a generic aarch64 ISO must
+# not carry. The ISO's intermediates go first to leave the VM disk room.
+if [ "$BOARD" = rpi5 ]; then
+    rm -rf "$ISOROOT" "$MFS" "$SRC" "$WORK/src.txz" \
+        "$WORK/rootfs.iso.ufs" "$WORK/rootfs.uzip" "$WORK/mfsroot.img"
+    . "$CWD/rpi5-image.sh"
+fi
