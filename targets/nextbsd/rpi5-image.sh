@@ -133,7 +133,11 @@ if [ "$_magic" != 19540119 ] || [ -z "$UFSID" ] || [ "$UFSID" = 0000000000000000
     echo "ERROR: no UFS2 superblock in rootfs.ufs (magic ${_magic:-none})" >&2
     exit 1
 fi
-echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30" > "$BOOTSTAGE/cmdline.txt"
+# bootsplash_style=grey: the grey splash LoginWindow takes over from. The
+# NextBSD-bootloader-gershwin package sets it in loader.conf.d, which no
+# loader reads on this path; a name=value here becomes a kenv variable, which
+# is where the kernel looks for it.
+echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30 bootsplash_style=grey" > "$BOOTSTAGE/cmdline.txt"
 
 # sectors_per_cluster=1 keeps makefs above the cluster count that makes it
 # FAT32; it would silently fall back to FAT16, which the bootloader ignores.
