@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # rpi5-image.sh -- sourced by build.sh (BOARD=rpi5) once the Gershwin rootfs is
-# complete: package it as a Raspberry Pi 5 SD card image instead of a live ISO.
+# complete: package it as a Raspberry Pi SD card image for the Pi 5 and Pi 4
+# families.
 #
 # Same layout and boot path as NextBSD's own rpi5 image (nextbsd/nextbsd
 # build.sh, BOARD=rpi500), so the two boot identically and fixes travel
@@ -19,7 +20,8 @@
 RPI_FIRMWARE_TAG=${RPI_FIRMWARE_TAG:-1.20250430}
 RPI_DTBS="bcm2712-rpi-5-b bcm2712d0-rpi-5-b bcm2712-d-rpi-5-b bcm2712-rpi-500
           bcm2712-rpi-cm5-cm4io bcm2712-rpi-cm5-cm5io
-          bcm2712-rpi-cm5l-cm4io bcm2712-rpi-cm5l-cm5io"
+          bcm2712-rpi-cm5l-cm4io bcm2712-rpi-cm5l-cm5io
+          bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4"
 KERNEL8_URL=https://github.com/nextbsd/nextbsd-kernel/releases/download/continuous/rpi500-kernel8-arm64.img
 UBOOT_URL=https://github.com/nextbsd/nextbsd-kernel-extensions/releases/download/continuous-u-boot
 OVERLAYS_URL=https://github.com/nextbsd/nextbsd-kernel-extensions-graphics/releases/download/continuous/rpi5-overlays.tar.gz
@@ -45,6 +47,32 @@ cat > "$ROOTFS/boot/loader.conf.d/rpi5.conf" <<'EOF'
 # Raspberry Pi 5 family (nextbsd/nextbsd#687): U-Boot starts loader.efi, which
 # boots this board's kernel from the NextBSD-kernel package.
 kernel="kernel.RPI5"
+EOF
+
+# The Pi 4 family always boots through U-Boot and loader.efi, and kernel.RPI5
+# cannot run there (it drops the BCM2711 drivers and hard-codes the BCM2712
+# UART); the generic kernel has them. loader.conf cannot branch on the board,
+# so local.lua does: U-Boot fills SMBIOS from the device tree model
+# (nextbsd/nextbsd#953). Without a Pi 4 product string kernel.RPI5 stays.
+if [ ! -f "$ROOTFS/boot/kernel/kernel" ]; then
+    echo "ERROR: no generic /boot/kernel/kernel for the Pi 4 family" >&2
+    exit 1
+fi
+if [ -e "$ROOTFS/boot/lua/local.lua" ]; then
+    echo "ERROR: $ROOTFS/boot/lua/local.lua exists already; merge the Pi 4 kernel choice into it" >&2
+    exit 1
+fi
+cat > "$ROOTFS/boot/lua/local.lua" <<'EOF'
+-- Raspberry Pi 4, 400 and CM4 boot the generic kernel, not kernel.RPI5
+-- (see rpi5-image.sh in gershwin-desktop).
+local config = require("config")
+local product = loader.getenv("smbios.system.product") or ""
+print("rpi: smbios.system.product=" .. product)
+if product:match("^Raspberry Pi 4") or
+    product:match("^Raspberry Pi Compute Module 4") then
+	loader.setenv("kernel", "kernel")
+	config.selectKernel("kernel")
+end
 EOF
 
 # Ask NextBSD to grow / to fill the card on the first boot: launchctl's boot
@@ -98,6 +126,19 @@ done
 fetch -o "$BOOTSTAGE/LICENCE.broadcom" \
     "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FIRMWARE_TAG}/boot/LICENCE.broadcom"
 
+# The Pi 4 EEPROM loads the GPU firmware from the FAT ("Firmware not found"
+# without it); the Pi 5 has it built in and ignores these files.
+for f in start4.elf fixup4.dat; do
+    fetch -o "$BOOTSTAGE/$f" \
+        "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FIRMWARE_TAG}/boot/$f"
+    [ -s "$BOOTSTAGE/$f" ] || { echo "ERROR: $f is empty" >&2; exit 1; }
+done
+# disable-bt puts the PL011 UART on GPIO 14/15 for the Pi 4 serial console,
+# as FreeBSD's Pi image does.
+fetch -o "$BOOTSTAGE/overlays/disable-bt.dtbo" \
+    "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FIRMWARE_TAG}/boot/overlays/disable-bt.dtbo"
+assert_fdt "$BOOTSTAGE/overlays/disable-bt.dtbo"
+
 # NextBSD's own overlays enable the v3d and vc4 KMS nodes its display drivers
 # bind to; without them the desktop has no KMS display.
 fetch -o "$WORK/rpi5-overlays.tar.gz" "$OVERLAYS_URL"
@@ -108,20 +149,33 @@ for o in "$BOOTSTAGE/overlays"/*.dtbo; do
     assert_fdt "$o"
 done
 
-# Identical to NextBSD's rpi5 config.txt; see nextbsd/nextbsd build.sh for why
-# each line is there (hotplug forcing, framebuffers, KMS overlays, PCIe).
+# The [pi5] lines are NextBSD's rpi5 config.txt; see nextbsd/nextbsd build.sh
+# for why each is there (hotplug forcing, framebuffers, KMS overlays, PCIe).
+# The Pi 4 family ([pi4] also matches the 400 and CM4) takes FreeBSD's chain:
+# U-Boot, then loader.efi from EFI/BOOT, with the firmware's device tree at
+# the address U-Boot expects it.
 cat > "$BOOTSTAGE/config.txt" <<'EOF'
-kernel=kernel8.img
-cmdline=cmdline.txt
+[all]
 arm_64bit=1
-usb_max_current_enable=1
 enable_uart=1
 max_framebuffers=2
 display_auto_detect=1
 hdmi_force_hotplug=1
+
+[pi5]
+kernel=kernel8.img
+cmdline=cmdline.txt
+usb_max_current_enable=1
 dtoverlay=nextbsd-v3d
 dtoverlay=nextbsd-vc4-kms
 dtparam=pciex1
+
+[pi4]
+kernel=u-boot.bin
+device_tree_address=0x4000
+dtoverlay=disable-bt
+
+[all]
 EOF
 
 # Root by this build's UFS id rather than the ufs/ROOTFS label every NextBSD Pi
