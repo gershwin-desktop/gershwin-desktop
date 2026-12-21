@@ -18,6 +18,14 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- Never chosen by the out-of-memory killer (launchd honors a
+         JetsamPriority of 19 or more): killing it ends the user's whole
+         session. It is small; the session's apps it starts stay killable. -->
+    <key>JetsamProperties</key>
+    <dict>
+        <key>JetsamPriority</key>
+        <integer>19</integer>
+    </dict>
     <key>StandardOutPath</key>
     <string>/var/log/LoginWindow.log</string>
     <key>StandardErrorPath</key>
