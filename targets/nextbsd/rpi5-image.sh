@@ -233,7 +233,14 @@ fi
 # NextBSD-bootloader-gershwin package sets it in loader.conf.d, which no
 # loader reads on this path; a name=value here becomes a kenv variable, which
 # is where the kernel looks for it.
-echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30 bootsplash_style=grey" > "$BOOTSTAGE/cmdline.txt"
+# hw.usb.no_boot_wait=1: USB otherwise holds the root mount until every hub
+# and device has been probed, about 2 s on a Pi 5 with a keyboard and mouse,
+# even when root is on the SD card. A root on a USB stick still mounts:
+# mountroot waits up to vfs.mountroot.timeout for the ufsid device to appear.
+# The firmware puts about 360 bytes in front of this line and kernels before
+# nextbsd-kernel's 2048-byte cmdline buffer cut off what passes 512, so keep
+# it short.
+echo "FreeBSD: -M vfs.root.mountfrom=ufs:/dev/ufsid/$UFSID vfs.mountroot.timeout=30 bootsplash_style=grey hw.usb.no_boot_wait=1" > "$BOOTSTAGE/cmdline.txt"
 
 # sectors_per_cluster=1 keeps makefs above the cluster count that makes it
 # FAT32; it would silently fall back to FAT16, which the bootloader ignores.
