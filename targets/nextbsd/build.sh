@@ -384,15 +384,16 @@ cp -aR "$CWD/overlays/." "$ROOTFS/"
 # the text login. loginwindow is the primary GUI greeter.
 
 # D-Bus system bus: the org.freedesktop.dbus-system LaunchDaemon (overlay) runs
-# `dbus-daemon --system` in the foreground. It needs a machine-id (generate now
-# so every live boot has one) and the /var/run/dbus socket dir to exist; the
-# live overlay makes /var writable so the socket itself is created at runtime.
+# minibus (--system) in the foreground, not the dbus-daemon of the dbus package.
+# It needs a machine-id (generate now so every live boot has one) and the
+# /var/run/dbus socket dir to exist; the live overlay makes /var writable so the
+# socket itself is created at runtime.
 echo "==> D-Bus: machine-id + /var/run/dbus socket dir"
 chroot "$ROOTFS" /bin/sh -eu -c '
-    /usr/local/bin/dbus-uuidgen --ensure
-    mkdir -p /var/run/dbus
+    mkdir -p /var/lib/dbus /var/run/dbus
+    [ -s /var/lib/dbus/machine-id ] || uuidgen | tr -d - > /var/lib/dbus/machine-id
 '
-[ -x "$ROOTFS/usr/local/bin/dbus-daemon" ] || { echo "ERROR: dbus-daemon absent -- Gershwin Bootstrap should have installed the dbus package" >&2; exit 1; }
+[ -x "$ROOTFS/System/Library/Tools/minibus" ] || { echo "ERROR: minibus absent -- the gershwin-components install should have installed it" >&2; exit 1; }
 
 # Initialize Gershwin DirectoryServices so loginwindow can authenticate: dscli
 # init creates /Local (the local DS node) and /Volumes. dscli ships in
