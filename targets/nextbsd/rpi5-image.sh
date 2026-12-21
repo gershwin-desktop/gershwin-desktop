@@ -196,6 +196,10 @@ usb_max_current_enable=1
 dtoverlay=nextbsd-v3d
 dtoverlay=nextbsd-vc4-kms
 dtparam=pciex1
+# The Pi 5 firmware framebuffer defaults to 16 bpp, which turns the #BEBEBE
+# boot splash green-gray until the display driver takes over in 32 bpp.
+framebuffer_depth=32
+framebuffer_ignore_alpha=1
 
 [pi4]
 kernel=kernel8-rpi.img
