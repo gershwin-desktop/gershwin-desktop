@@ -154,7 +154,7 @@ $PKG update -f
 $PKG install -y NextBSD-everything
 [ -x "$ROOTFS/sbin/launchd" ] || { echo "ERROR: NextBSD-everything install produced no /sbin/launchd" >&2; exit 1; }
 # The grey boot splash: NextBSD-bootloader-gershwin ships only
-# /boot/loader.conf.d/bootsplash.conf with bootsplash_style="grey" (#5F6770,
+# /boot/loader.conf.d/bootsplash.conf with bootsplash_style="grey" (#BEBEBE,
 # LoginWindow's root colour), so the splash hands over to the greeter with an
 # exact match. Without it the loader and kernel use the built-in black style.
 # It is a NextBSD package, so it comes from the NextBSD repo here ($PKG), not
