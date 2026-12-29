@@ -72,8 +72,8 @@ ISO_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-${ARCH_LABEL}
 case "$ARCH" in arm64|aarch64) ABIARCH=aarch64 ;; *) ABIARCH="$ARCH" ;; esac
 # NextBSD's package ABI (nextbsd/nextbsd-kernel#376): every NextBSD-* package
 # and the NextBSD catalogue carry NextBSD:27:<arch> (aarch64 on arm64) and
-# OSVERSION 2700000. Gershwin's FreeBSD packages keep FreeBSD's ABI
-# ($FREEBSD_PKG, step 3).
+# OSVERSION 2700000. The image is built from NextBSD packages only: nothing
+# comes from FreeBSD's repository (nextbsd/nextbsd#1052).
 NBOSVERSION=2700000
 PKG_ABI="NextBSD:$((NBOSVERSION / 100000)):${ABIARCH}"
 # nextbsd-pkg flat repo: per-arch rolling release tag (continuous-<arch>).
@@ -127,8 +127,8 @@ NBPKG="$NBTOOL/root/usr/sbin/pkg-static -C $NBTOOL/pkg.conf -R $NBREPO -r $ROOTF
 # install and the package-database checks). The NextBSD ABI goes in its
 # environment only (with -r, pkg would otherwise derive it from the root):
 # ABI=NextBSD:27:<arch>, and OSVERSION=2700000, which pkg requires when ABI is
-# set and which every NextBSD package carries. It is not exported, so the
-# chroot's FreeBSD installs ($FREEBSD_PKG) set FreeBSD's ABI themselves. For
+# set and which every NextBSD package carries. It is not exported: the
+# chroot's own pkg (bootstrap.sh) takes the ABI from the rootfs. For
 # arm64, aarch64 packages are cross-installed in the x86 VM; nothing from them
 # is executed.
 export ASSUME_ALWAYS_YES=yes
@@ -157,29 +157,33 @@ $PKG install -y NextBSD-everything
 # /boot/loader.conf.d/bootsplash.conf with bootsplash_style="grey" (#BEBEBE,
 # LoginWindow's root colour), so the splash hands over to the greeter with an
 # exact match. Without it the loader and kernel use the built-in black style.
-# It is a NextBSD package, so it comes from the NextBSD repo here ($PKG), not
-# from pkglist.txt (FreeBSD repo). Installed before BASE_PKGS is recorded, so
-# the eviction check below covers it, and step 8 copies /boot onto the ISO.
+# It is a NextBSD package, so it comes from the NextBSD repo here ($PKG).
+# Installed before BASE_PKGS is recorded, so the eviction check below covers
+# it, and step 8 copies /boot onto the ISO.
 $PKG install -y NextBSD-bootloader-gershwin
 [ -f "$ROOTFS/boot/loader.conf.d/bootsplash.conf" ] || { echo "ERROR: NextBSD-bootloader-gershwin installed no /boot/loader.conf.d/bootsplash.conf" >&2; exit 1; }
-# The aarch64 image takes the X server and Mesa from the NextBSD repository.
-# FreeBSD's xlibre-server, mesa-libs and mesa-dri are built without the
-# Raspberry Pi 5 GPU drivers (v3d, vc4), so X refused glamor on llvmpipe and
-# drew everything on the CPU (Xorg at 25% of a core on an idle desktop).
-# NextBSD-xlibre brings NextBSD-mesa, NextBSD-mesa-x11 and NextBSD-xlibs, and
-# ships the input drivers and the xset, setxkbmap and xinput tools that
-# pkglist.txt lists for amd64. It installs into /usr/X11, which LoginWindow
-# tries first, and FreeBSD libraries pulled in by Gershwin's dependencies stay
-# beside it without conflicts. Installed here, before BASE_PKGS is recorded, so
-# the eviction check below covers it.
+# What Gershwin is built with and runs on, from the NextBSD repository on
+# every arch (nextbsd/nextbsd#1052):
+#  - NextBSD-toolchain: clang/lld, gmake, pkgconf and git, so the chroot can
+#    clone gershwin-developer in step 5 (NextBSD's base has no compiler);
+#  - NextBSD-xlibre: the X server, its input and video drivers, xinit, xauth,
+#    xset, setxkbmap and xinput, in /usr/X11, which LoginWindow tries first.
+#    It brings NextBSD-mesa, NextBSD-mesa-x11 and NextBSD-xlibs. FreeBSD's
+#    xlibre-server, mesa-libs and mesa-dri are built without the Raspberry
+#    Pi 5 GPU drivers (v3d, vc4), and pulled FreeBSD's llvm and X libraries
+#    into /usr/local beside NextBSD's.
+# Gershwin's bootstrap.sh installs the rest of Library/OSSupport/nextbsd.txt
+# (NextBSD-gnustep-support, NextBSD-printing-support) in step 5. Installed
+# here, before BASE_PKGS is recorded, so the eviction check below covers them.
+$PKG install -y NextBSD-toolchain NextBSD-xlibre
+[ -x "$ROOTFS/usr/bin/git" ] || { echo "ERROR: NextBSD-toolchain installed no /usr/bin/git" >&2; exit 1; }
+[ -x "$ROOTFS/usr/X11/bin/Xorg" ] || { echo "ERROR: NextBSD-xlibre installed no /usr/X11/bin/Xorg" >&2; exit 1; }
 if [ "$ABIARCH" = aarch64 ]; then
-    $PKG install -y NextBSD-xlibre
-    [ -x "$ROOTFS/usr/X11/bin/Xorg" ] || { echo "ERROR: NextBSD-xlibre installed no /usr/X11/bin/Xorg" >&2; exit 1; }
     [ -f "$ROOTFS/usr/X11/lib/dri/v3d_dri.so" ] || { echo "ERROR: NextBSD-mesa installed no v3d_dri.so" >&2; exit 1; }
 fi
 
 # Record exactly what NextBSD-everything laid down, so the pre-makefs check below
-# can prove none of it was evicted by the later Gershwin/pkglist.txt transactions.
+# can prove none of it was evicted by the later Gershwin transactions.
 # Taken from the rootfs pkg db instead of a hardcoded list so it follows the
 # package set (arch-specific packages such as the amd64 kexts included).
 BASE_PKGS="$WORK/base-packages.txt"
@@ -230,13 +234,8 @@ mkdir -p "$ROOTFS/root"; chmod 0700 "$ROOTFS/root"
 # ---------------------------------------------------------------------------
 # 3. Regenerate /etc databases + configure pkg repos in the SHIPPED image so
 #    the Gershwin chroot build (and a user later) can `pkg install` out of the
-#    box. Two repos: FreeBSD ports (Gershwin's deps) + the NextBSD flat repo.
-#    NextBSD itself no longer configures FreeBSD's repo (nextbsd-kernel#376),
-#    and its own packages move to the ABI NextBSD:<major>:<arch>, so every
-#    FreeBSD pkg call below runs as $FREEBSD_PKG: FreeBSD's ABI in its
-#    environment only, and the FreeBSD repo named with -r. Gershwin's
-#    bootstrap.sh replaces this FreeBSD.conf with its own (signed, disabled,
-#    used only with -r); the -r keeps step 6 working either way.
+#    box, from the NextBSD flat repo only. NextBSD doesn't configure
+#    FreeBSD's repository (nextbsd-kernel#376), and neither does this image.
 # ---------------------------------------------------------------------------
 echo "==> regenerate /etc databases + configure image pkg repos"
 chown -RH 0:0 "$ROOTFS/etc" 2>/dev/null || true
@@ -246,13 +245,6 @@ pwd_mkdb -p -d "$ROOTFS/etc" "$ROOTFS/etc/master.passwd"
 env DESTDIR="$ROOTFS" certctl rehash 2>/dev/null || true
 
 mkdir -p "$ROOTFS/usr/local/etc/pkg/repos"
-cat > "$ROOTFS/usr/local/etc/pkg/repos/FreeBSD.conf" <<CONF
-FreeBSD: {
-  url: "pkg+https://pkg.FreeBSD.org/FreeBSD:15:${ABIARCH}/latest",
-  mirror_type: "srv",
-  enabled: yes
-}
-CONF
 cat > "$ROOTFS/usr/local/etc/pkg/repos/NextBSD.conf" <<CONF
 NextBSD: {
   url: "${PKG_REPO_URL}",
@@ -260,10 +252,7 @@ NextBSD: {
   signature_type: none,
 }
 CONF
-# No /usr/local/etc/pkg.conf: NextBSD's pkg reads /private/etc/pkg.conf, and
-# FreeBSD's ABI is not pinned system-wide (it would hide NextBSD's packages).
-# OSVERSION only stops pkg from warning that it is guessing one for ABI.
-FREEBSD_PKG="env ABI=FreeBSD:15:${ABIARCH} OSVERSION=1501000 IGNORE_OSVERSION=yes pkg install -y -r FreeBSD"
+# No /usr/local/etc/pkg.conf: NextBSD's pkg reads /private/etc/pkg.conf.
 
 # ---------------------------------------------------------------------------
 # 4. Version identity — the SAME /etc/os-release nextbsd-redux/nextbsd build.sh
@@ -299,8 +288,8 @@ fi
 # 5. Build Gershwin into the rootfs via chroot (network for pkg + git clone).
 #    Same flow as the other Gershwin targets; detect_platform() takes the
 #    NextBSD path because /usr/lib/system exists in the rootfs. Gershwin's
-#    Bootstrap.sh installs the X11/dbus/cairo/... build+runtime deps from the
-#    FreeBSD repo configured in step 3.
+#    bootstrap.sh installs its Library/OSSupport/nextbsd.txt NextBSD packages;
+#    git is NextBSD-toolchain's, installed in step 1.
 # ---------------------------------------------------------------------------
 echo "==> chroot build: Gershwin -> /System"
 # SHALLOW=1: the image keeps the sources but not their git history, which is
@@ -312,7 +301,7 @@ if [ -n "$XTOOLS" ]; then
     xtools_qemu_enter
 fi
 # PKG_CACHE_HOST_DIR (CI): a directory kept across runs that holds the
-# downloaded FreeBSD packages, so the chroot's pkg installs fetch only what
+# downloaded packages, so the chroot's pkg installs fetch only what
 # changed. Unmounted before the cache is purged from the image below.
 # The chroot runs on the build VM's FreeBSD kernel, so uname -s says FreeBSD
 # and every GNUmakefile that builds a NextBSD-only part (the Sound, Network
@@ -325,13 +314,12 @@ if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
 fi
 chroot "$ROOTFS" /bin/sh -eu -c '
     '"$CHROOT_ENV"'
-    '"$FREEBSD_PKG"' git
     git clone --depth 1 -b '"$GERSHWIN_REF"' '"$GERSHWIN_REPO"' /Developer
     cd /Developer
     sh Library/Scripts/bootstrap.sh
 '
-# bootstrap.sh installs the compiler (NextBSD's base has none), so the swap
-# can only happen now.
+# The image's compiler is NextBSD-toolchain's (step 1); the cross build swaps
+# in the VM's own clang for the Gershwin build only.
 if [ -n "$XTOOLS" ]; then
     xtools_cc_enter
 fi
@@ -348,30 +336,7 @@ fi
 [ -d "$ROOTFS/System/Library" ] || { echo "ERROR: /System was not produced" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
-# 6. Bake the runtime prerequisites Gershwin needs but never installs itself —
-#    the XLibre X server + input/video drivers (pkglist.txt). Gershwin's
-#    LoginWindow execs /usr/local/bin/X at boot; its Bootstrap.sh installs only
-#    the X *client* libs, and the NextBSD base no longer bundles a server (it
-#    rebuilt from packages), so the desktop can't start without this. Installed
-#    IN THE CHROOT (devfs + resolv.conf still present from step 5) so each
-#    package's post-install scripts run natively; pkg resolves the full closure
-#    from the FreeBSD repo configured in step 3 (as $FREEBSD_PKG, see there).
-# ---------------------------------------------------------------------------
-# pkglist.txt is installed on every arch, pkglist-<pkg arch>.txt adds what
-# FreeBSD builds for this arch only (the X server set differs between amd64
-# and aarch64).
-for _l in "$CWD/pkglist.txt" "$CWD/pkglist-${ABIARCH}.txt"; do
-    [ -f "$_l" ] || { echo "ERROR: $_l is missing" >&2; exit 1; }
-done
-PKGLIST_NAMES="$WORK/pkglist-names.txt"
-cat "$CWD/pkglist.txt" "$CWD/pkglist-${ABIARCH}.txt" \
-    | sed -e 's/#.*//' -e '/^[[:space:]]*$/d' > "$PKGLIST_NAMES"
-EXTRA_PKGS=$(tr '\n' ' ' < "$PKGLIST_NAMES")
-echo "==> installing pkglist.txt + pkglist-${ABIARCH}.txt runtime prerequisites: $EXTRA_PKGS"
-chroot "$ROOTFS" /bin/sh -eu -c "$FREEBSD_PKG $EXTRA_PKGS"
-
-# ---------------------------------------------------------------------------
-# 7. Gershwin launchd overlay: loginwindow/gdomap + the D-Bus system
+# 6. Gershwin launchd overlay: loginwindow/gdomap + the D-Bus system
 #    bus (base getty stays, and yields the VT to loginwindow).
 # ---------------------------------------------------------------------------
 echo "==> applying Gershwin launchd overlay (loginwindow alongside getty)"
@@ -414,8 +379,8 @@ chroot "$ROOTFS" /bin/sh -c 'chown 5000:5000 /Local/Users/admin'
 # owns the user database, so we leave it entirely to dscli (which also sets
 # the correct /Local ownership; we must not disturb it).
 
-# purge the pkg cache before makefs bakes the tree in. All three install phases
-# (NextBSD-everything, Gershwin's Bootstrap.sh deps, pkglist.txt) leave the
+# purge the pkg cache before makefs bakes the tree in. Both install phases
+# (the NextBSD packages of step 1 and Gershwin's bootstrap.sh) leave the
 # downloaded package tarballs + metadata under /var/cache/pkg in the rootfs;
 # nothing needs them at runtime, and they otherwise go straight into the
 # compressed image. Run in the chroot (devfs still mounted from step 5) so pkg
@@ -466,11 +431,9 @@ rm -f "$ROOTFS/sbin/kldload" "$ROOTFS/sbin/kldunload" "$ROOTFS/sbin/kldstat" \
 echo "==> normalising launchd overlay ownership to root:wheel"
 chown -R 0:0 "$ROOTFS/System/Library/LaunchDaemons"
 
-# Last chance to catch a package evicted by the Gershwin build or pkglist.txt;
-# pkglist.txt entries must have survived the Gershwin build as well.
-echo "==> asserting base and pkglist.txt packages survived the build"
+# Last chance to catch a package evicted by the Gershwin build.
+echo "==> asserting base packages survived the build"
 assert_pkgs_installed "$BASE_PKGS"
-assert_pkgs_installed "$PKGLIST_NAMES"
 
 # The build's qemu-user binary must not end up on the media.
 if [ -n "$XTOOLS" ]; then
