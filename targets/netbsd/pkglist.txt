@@ -1,35 +1,5 @@
-# pkgsrc binary packages the live system needs at run time: the libraries
-# Gershwin links (gershwin-developer's Library/OSSupport/netbsd.txt without
-# the compilers and build tools) and the services the desktop talks to.
+# pkgsrc binary packages the live system needs at run time on top of the
+# libraries Gershwin links. Those are not listed here: build.sh takes them
+# from gershwin-developer's Library/OSSupport/netbsd.txt.
 # One package per line.
-libjpeg-turbo
-tiff
-png
-lcms2
-libxml2
-libxslt
-gnutls
-libffi
-libiconv
-icu
-cairo
-sane-backends
-flite
-freeglut
-giflib
-libao
-dbus
-avahi
-curl
-cups-base
-freerdp2
-libVNCServer
-libarchive
-ffmpeg7
-sqlite3
-xdotool
-aspell
 sudo
-xcb-util
-xcb-util-wm
-xcb-util-cursor

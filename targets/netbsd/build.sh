@@ -8,7 +8,8 @@
 # Nearly everything on the ISO is an existing binary, so a build is mostly
 # download and copy:
 #   - the NetBSD release sets (base system, kernel, native X11)
-#   - pkgsrc binary packages (pkglist.txt)
+#   - pkgsrc binary packages (gershwin-developer's Library/OSSupport/netbsd.txt,
+#     plus pkglist.txt)
 #   - Gershwin itself: a prebuilt /System tarball when GERSHWIN_SYSTEM names
 #     one (a file or an https URL), otherwise compiled from source in the
 #     image with gershwin-developer, which is the slow path.
@@ -31,6 +32,9 @@ CHANNEL="${CHANNEL:-}"   # release channel (rc/dev) infixed into the ISO name wh
 GERSHWIN_REF="${GERSHWIN_REF:-main}"
 GERSHWIN_BRANCH="${GERSHWIN_BRANCH:-}"
 GERSHWIN_SYSTEM="${GERSHWIN_SYSTEM:-}"
+# Packages of gershwin-developer's Library/OSSupport/netbsd.txt that only a
+# build of Gershwin needs (an extended regular expression, whole names).
+BUILD_ONLY_PACKAGES='gmake|cmake|git-base|autoconf|automake|libtool-base|pkgconf|clang|lld|wget'
 WORKDIR="${WORKDIR:-/usr/obj/gershwin-netbsd}"
 
 case "${NETBSD_ARCH}" in
@@ -144,8 +148,28 @@ install_packages() {
     in_root pkg_add pkgin
     echo "${PKG_PATH}" > "${ROOT}/usr/pkg/etc/pkgin/repositories.conf"
     in_root pkgin -y update
-    # shellcheck disable=SC2046
-    in_root pkgin -y install $(grep -v '^#' "${HERE}/pkglist.txt")
+    # The libraries Gershwin links are listed once, in gershwin-developer
+    # (Library/OSSupport/netbsd.txt, what its own build installs). With a
+    # prebuilt /System the compilers and build tools on that list stay out
+    # of the image.
+    ossupport="${WORKDIR}/ossupport-netbsd.txt"
+    rm -f "${ossupport}"
+    # TEMPORARY: the second ref, until gershwin-developer's NetBSD support
+    # (pull request 95) is on its dev branch.
+    for ref in "${GERSHWIN_REF}" claude/project-thread-d294h9; do
+        ftp -V -o "${ossupport}" \
+            "https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${ref}/Library/OSSupport/netbsd.txt" &&
+            [ -s "${ossupport}" ] && break
+        rm -f "${ossupport}"
+    done
+    [ -s "${ossupport}" ] || error "cannot fetch gershwin-developer's Library/OSSupport/netbsd.txt"
+    if [ -n "${GERSHWIN_SYSTEM}" ]; then
+        packages=$(grep -v '^#' "${ossupport}" | grep -vxE "${BUILD_ONLY_PACKAGES}")
+    else
+        packages=$(grep -v '^#' "${ossupport}")
+    fi
+    # shellcheck disable=SC2046,SC2086
+    in_root pkgin -y install ${packages} $(grep -v '^#' "${HERE}/pkglist.txt")
 }
 
 install_gershwin_prebuilt() {
