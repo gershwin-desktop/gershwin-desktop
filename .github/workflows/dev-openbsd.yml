@@ -1,6 +1,6 @@
 name: dev-openbsd
 
-# OpenBSD flavor: build -> gate -> publish, on every run. Same shared layer as
+# OpenBSD flavor: build -> gate -> publish, on every (manually started) run. Same shared layer as
 # the other flavors (free-disk, screenshot-gate, publish-continuous). The build
 # runs in an OpenBSD VM and assembles the ISO from existing binaries: release
 # sets, the stock kernel, binary packages and the /System tree that the
@@ -10,12 +10,10 @@ name: dev-openbsd
 # The prebuilt /System is tied to the OpenBSD release it was built on, so
 # OPENBSD_RELEASE must match the release of that CI job.
 
+# Manual only for now: no push or pull_request trigger, and dev-all skips this
+# workflow (see MANUAL_ONLY there). Start it from the Actions tab.
+
 on:
-  push:
-    branches: [main]
-    paths: ['targets/openbsd/**', '.github/actions/**', '.github/workflows/dev-openbsd.yml']
-  pull_request:
-    paths: ['targets/openbsd/**', '.github/actions/**', '.github/workflows/dev-openbsd.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:
