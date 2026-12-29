@@ -197,6 +197,12 @@ MOD=""; RUN_KEYS=""
 # in front. A wrong one types a letter into a page with no text field.
 if [ "$sa" -eq 1 ]; then
     echo "[desktop-test] 2/5 probing Command modifier (Cmd+Q must ask to quit Setup Assistant)"
+    # Setup Assistant is on screen before it takes the keyboard: on a fast (KVM)
+    # VM the first round can come too early and no candidate does anything, so
+    # go through the candidates up to three times, a few seconds apart.
+    round=0
+    while [ -z "$MOD" ] && [ "$round" -lt 3 ]; do
+    round=$((round + 1)); sleep 5
     for cand in $MODS; do
         mon "sendkey ${cand}-q"
         # The question can take a few seconds to be drawn on a slow (TCG) VM;
@@ -217,7 +223,8 @@ if [ "$sa" -eq 1 ]; then
             done
             break
         fi
-        echo "[desktop-test]   '${cand}-q' did not ask to quit Setup Assistant"
+        echo "[desktop-test]   '${cand}-q' did not ask to quit Setup Assistant (round $round)"
+    done
     done
 else
 echo "[desktop-test] 2/5 probing Command modifier (Cmd+Shift+R must open the Run… dialog)"
