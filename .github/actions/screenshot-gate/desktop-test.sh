@@ -1,6 +1,6 @@
 #!/bin/sh
 # desktop-test.sh — the interactive desktop gate, driven entirely from OUTSIDE
-# the guest over the QEMU monitor (screendump + sendkey; no mouse, nothing
+# the guest over the QEMU monitor (screendump + sendkey, the mouse only to dismiss a crash panel; nothing
 # installed in-guest). Each numbered step is a gate. In HARD mode (rc) the first
 # failure exits non-zero and blocks the publish. In SOFT mode (dev, GATE_SOFT=true)
 # failures are recorded to screenshot/gate-failures.txt (the publish step lists
@@ -48,6 +48,7 @@ park() {   # shove the (relative PS/2) pointer hard into the bottom-right corner
     # it doesn't sit over the centred About window in the published screenshot.
     mon "mouse_move 20000 20000"; sleep 0.4;
 }
+click() { mon "mouse_button 1"; sleep 0.2; mon "mouse_button 0"; sleep 0.2; }   # where the pointer is
 dump() { mon "screendump $1"; sleep 0.6; }
 ocr()  {   # OCR the whole frame (reads the menu bar: "Workspace", etc.)
     command -v tesseract >/dev/null 2>&1 || return 1
@@ -198,7 +199,15 @@ if has 'Critical[[:space:]]*Error[[:space:]]*in' "$text"; then
     crashed=$(printf '%s' "$text" | tr '\n' ' ' | sed -n 's/.*Critical[[:space:]]*Error[[:space:]]*in[[:space:]]*\([[:alnum:]]*\).*/\1/p')
     printf '%s\n' "$text" | sed 's/^/[ocr] /'
     gate_fail "${crashed:-an application} crashed at login" "a 'Critical Error in ${crashed:-?}' panel is up"
+    # The panel belongs to an application that never became the active one,
+    # so nothing has the keyboard: the menu bar shows no menus. The pointer
+    # still rests where it started, in the middle of the screen and so on the
+    # centred panel, off its button: a click there gives the panel the
+    # keyboard, Enter aborts, and a second click, now on the desktop, makes
+    # Workspace the active application for the steps that follow.
+    click; sleep 1
     key ret; sleep 3
+    click; sleep 2
     sa=0
 fi
 
