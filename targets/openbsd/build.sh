@@ -5,7 +5,8 @@
 # Runs as root on an OpenBSD host of the same release (CI: vmactions/openbsd-vm).
 # To keep the build short it uses existing binaries wherever it can:
 #
-#   - the OpenBSD release sets and the stock GENERIC.MP kernel, as published
+#   - the OpenBSD release sets and the stock GENERIC.MP kernel, as published,
+#     plus the errata patches (syspatch) that the build host has installed
 #   - binary packages installed with pkg_add
 #   - a prebuilt Gershwin /System tree (system.tgz from the gershwin-developer
 #     OpenBSD CI job) when GERSHWIN_SYSTEM_TGZ names one; only without it is
@@ -65,8 +66,11 @@ SETS="base xbase xshare xfont xserv man"
 
 log() { echo "==> $*"; }
 
+# Errata patches installed on the build host, oldest first
+SYSPATCHES=$(syspatch -l 2>/dev/null | sort | tr '\n' ' ')
+SYSPATCHES="${SYSPATCHES% }"
 log "Build host: $(sysctl -n kern.version | head -1)"
-log "Host syspatches: $(syspatch -l 2>/dev/null | tr '\n' ' ')"
+log "Host errata patches: ${SYSPATCHES:-none}"
 
 in_root() { chroot "$ROOT" /bin/sh -c "$1"; }
 
@@ -88,6 +92,22 @@ stage_fetch() {
 	# shellcheck disable=SC2086
 	signify -C -q -p "/etc/signify/openbsd-${RELS}-base.pub" -x SHA256.sig \
 	    $(echo "$_files" | sed 's/SHA256.sig//')
+
+	# The same errata patches as the build host has (see stage_root)
+	[ -n "$SYSPATCHES" ] || return 0
+	mkdir -p "${DIST}/syspatch"
+	cd "${DIST}/syspatch"
+	_files=""
+	for _p in $SYSPATCHES; do _files="$_files syspatch${RELS}-${_p}.tgz"; done
+	for _f in SHA256.sig $_files; do
+		[ -s "$_f" ] && [ "$_f" != SHA256.sig ] && continue
+		log "Fetching syspatch/$_f"
+		ftp -V -o "$_f.part" "${OPENBSD_MIRROR}/syspatch/${REL}/${ARCH}/$_f"
+		mv "$_f.part" "$_f"
+	done
+	log "Verifying the errata patches"
+	# shellcheck disable=SC2086
+	signify -C -q -p "/etc/signify/openbsd-${RELS}-syspatch.pub" -x SHA256.sig $_files
 }
 
 # --- root: unpack the sets into the future root file system -----------------
@@ -113,10 +133,25 @@ stage_root() {
 	tar -xzphf "${ROOT}/var/sysmerge/etc.tgz" -C "$ROOT"
 	tar -xzphf "${ROOT}/var/sysmerge/xetc.tgz" -C "$ROOT"
 
+	# Bring the tree to the errata level of the build host. This is more than
+	# good practice: errata change the pledge(2) promises, and programs of
+	# the plain release then fail on a patched kernel ("pledge: Invalid
+	# argument"), so the chroot steps below need matching programs. The live
+	# system gets the matching kernel for the same reason.
+	for _p in $SYSPATCHES; do
+		log "Applying errata patch ${_p}"
+		tar -xzphf "${DIST}/syspatch/syspatch${RELS}-${_p}.tgz" -C "$ROOT"
+	done
+
 	log "Creating device nodes"
 	(cd "${ROOT}/dev" && sh ./MAKEDEV all)
 
-	install -o root -g wheel -m 700 "${DIST}/bsd.mp" "${ROOT}/bsd"
+	if [ -n "$SYSPATCHES" ] && sysctl -n kern.version | grep -q 'GENERIC\.MP'; then
+		log "Using the build host's patched GENERIC.MP kernel"
+		install -o root -g wheel -m 700 /bsd "${ROOT}/bsd"
+	else
+		install -o root -g wheel -m 700 "${DIST}/bsd.mp" "${ROOT}/bsd"
+	fi
 	# Package scripts run programs that need libraries from /usr/local/lib
 	mkdir -p "${ROOT}/usr/local/lib"
 	in_root "ldconfig /usr/X11R6/lib /usr/local/lib"
