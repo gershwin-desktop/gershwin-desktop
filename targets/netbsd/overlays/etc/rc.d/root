@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# Replaces NetBSD's /etc/rc.d/root on the live medium. The stock script runs
+# "umount -a" and remounts / from fstab. Here / is the read-only root image
+# inside init's chroot and the writable directories are null mounts that the
+# memory disk stage set up before /etc/rc started, so both steps would take
+# the system apart.
+
+# PROVIDE: root
+# REQUIRE: fsck_root
+
+$_rc_subr_loaded . /etc/rc.subr
+
+name="root"
+start_cmd="root_start"
+stop_cmd=":"
+
+root_start()
+{
+	rm -f /fastboot
+}
+
+load_rc_config $name
+run_rc_command "$1"

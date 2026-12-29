@@ -26,6 +26,7 @@ Gershwin offers Workspace, Terminal, TextEdit, System Preferences, a native Wind
   | --- | --- | --- |
   | FreeBSD | [freebsd-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/freebsd-rc) | [freebsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/freebsd-dev) |
   | NextBSD | [nextbsd-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/nextbsd-rc) | [nextbsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/nextbsd-dev) |
+  | NetBSD | [netbsd-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/netbsd-rc) | [netbsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/netbsd-dev) |
   | Debian | [debian-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/debian-rc) | [debian-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/debian-dev) |
   | Devuan | [devuan-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/devuan-rc) | [devuan-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/devuan-dev) |
   | Arch Linux | [archlinux-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/archlinux-rc) | [archlinux-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/archlinux-dev) |
@@ -42,7 +43,7 @@ Please see the [wiki](https://github.com/gershwin-desktop/gershwin-desktop/wiki)
 ## Building the live ISOs
 
 This repository builds the Gershwin live ISOs for several base OSes (FreeBSD,
-NextBSD, Debian, Devuan, Arch Linux) from one tree — each on an **rc** and a
+NextBSD, NetBSD, Debian, Devuan, Arch Linux) from one tree — each on an **rc** and a
 **dev** release channel. Every flavor builds inside a container of its own
 distribution using that distro's native live-media tooling, then shares one
 boot/login/screenshot gate and one publish step.
