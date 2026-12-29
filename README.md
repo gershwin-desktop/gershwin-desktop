@@ -26,7 +26,7 @@ Gershwin offers Workspace, Terminal, TextEdit, System Preferences, a native Wind
   | --- | --- | --- |
   | FreeBSD | [freebsd-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/freebsd-rc) | [freebsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/freebsd-dev) |
   | NextBSD | [nextbsd-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/nextbsd-rc) | [nextbsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/nextbsd-dev) |
-  | NetBSD | [netbsd-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/netbsd-rc) | [netbsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/netbsd-dev) |
+  | NetBSD | not built yet | [netbsd-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/netbsd-dev) |
   | Debian | [debian-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/debian-rc) | [debian-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/debian-dev) |
   | Devuan | [devuan-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/devuan-rc) | [devuan-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/devuan-dev) |
   | Arch Linux | [archlinux-rc](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/archlinux-rc) | [archlinux-dev](https://github.com/gershwin-desktop/gershwin-desktop/releases/tag/archlinux-dev) |
