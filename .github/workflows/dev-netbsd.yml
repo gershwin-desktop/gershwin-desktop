@@ -6,14 +6,10 @@ name: dev-netbsd
 # the NetBSD release sets, pkgsrc packages, and Gershwin itself from the
 # /System tarball gershwin-developer's CI builds on NetBSD. Only when no such
 # tarball can be fetched does build.sh compile Gershwin in the image.
-# Trigger: targets/netbsd/** or shared .github/actions/**; README never builds.
+# Trigger: by hand only for now (Actions -> dev-netbsd -> Run workflow). Not on
+# pushes or pull requests, and not part of dev-all.
 
 on:
-  push:
-    branches: [main]
-    paths: ['targets/netbsd/**', '.github/actions/**', '.github/workflows/dev-netbsd.yml']
-  pull_request:
-    paths: ['targets/netbsd/**', '.github/actions/**', '.github/workflows/dev-netbsd.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:
