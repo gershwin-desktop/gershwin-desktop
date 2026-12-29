@@ -1,0 +1,172 @@
+name: dev-openbsd
+
+# OpenBSD flavor: build -> gate -> publish, on every run. Same shared layer as
+# the other flavors (free-disk, screenshot-gate, publish-continuous). The build
+# runs in an OpenBSD VM and assembles the ISO from existing binaries: release
+# sets, the stock kernel, binary packages and the /System tree that the
+# gershwin-developer OpenBSD CI job already built (see targets/openbsd/build.sh).
+# The prebuilt /System is tied to the OpenBSD release it was built on, so
+# OPENBSD_RELEASE must match the release of that CI job.
+
+on:
+  push:
+    branches: [main]
+    paths: ['targets/openbsd/**', '.github/actions/**', '.github/workflows/dev-openbsd.yml']
+  pull_request:
+    paths: ['targets/openbsd/**', '.github/actions/**', '.github/workflows/dev-openbsd.yml', '!.github/actions/publish-continuous/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  OPENBSD_RELEASE: "7.8"
+
+jobs:
+  build:
+    name: build (openbsd amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/free-disk
+
+      - name: Resolve gershwin-developer ref (dev if it exists, else main)
+        id: gd
+        run: |
+          if git ls-remote --exit-code --heads https://github.com/gershwin-desktop/gershwin-developer.git dev >/dev/null 2>&1; then
+            echo "ref=dev" >> "$GITHUB_OUTPUT"; echo "gershwin-developer: using dev branch"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"; echo "gershwin-developer: no dev branch — using main"
+          fi
+
+      # Use existing binaries: the gershwin-developer CI already builds /System
+      # on OpenBSD and uploads it as an artifact. Take the newest one built from
+      # the wanted branch. Without one (expired, or not readable) build.sh
+      # compiles Gershwin inside the image instead, which takes hours.
+      - name: Fetch the prebuilt Gershwin system for OpenBSD
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC_REPO: gershwin-desktop/gershwin-developer
+          SRC_BRANCH: ${{ steps.gd.outputs.ref }}
+        run: |
+          name="gershwin-openbsd-$(echo "$OPENBSD_RELEASE" | tr -d .)-amd64"
+          id=""
+          for page in 1 2 3 4 5; do
+            id=$(gh api "repos/$SRC_REPO/actions/artifacts?name=$name&per_page=100&page=$page" \
+                   --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == \"$SRC_BRANCH\")][0].id // empty" || true)
+            [ -n "$id" ] && break
+          done
+          mkdir -p prebuilt
+          if [ -n "$id" ] && gh api "repos/$SRC_REPO/actions/artifacts/$id/zip" > prebuilt/system.zip \
+             && unzip -o prebuilt/system.zip system.tgz -d prebuilt; then
+            echo "Using prebuilt /System from $SRC_REPO artifact $id ($SRC_BRANCH)"
+          else
+            echo "::warning::No prebuilt $name artifact for $SRC_BRANCH; Gershwin will be compiled"
+            rm -f prebuilt/system.tgz
+          fi
+          rm -f prebuilt/system.zip
+
+      - name: Build ISO inside OpenBSD VM
+        uses: vmactions/openbsd-vm@v1
+        with:
+          release: ${{ env.OPENBSD_RELEASE }}
+          usesh: true
+          sync: rsync
+          copyback: true
+          cpu: 4
+          mem: 8192
+          run: |
+            set -e
+            export CHANNEL=dev
+            export GERSHWIN_REF=${{ steps.gd.outputs.ref }}
+            export GERSHWIN_BRANCH=dev
+            if [ -f prebuilt/system.tgz ]; then
+              export GERSHWIN_SYSTEM_TGZ="$(pwd)/prebuilt/system.tgz"
+            fi
+            sh targets/openbsd/build.sh
+            ls -lh /home/gershwin-build/iso/
+            mkdir -p out
+            cp /home/gershwin-build/iso/*.iso out/
+            rm -rf prebuilt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gershwin-openbsd-amd64
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  test:
+    name: boot + login + screenshot (openbsd amd64)
+    needs: [build]
+    if: ${{ needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download fresh build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-openbsd-amd64
+          path: artifacts
+
+      - uses: ./.github/actions/screenshot-gate
+        with:
+          flavor: openbsd
+          iso-dir: artifacts
+          arch: amd64
+          soft-fail: true
+
+  # A dev run publishes too: the size and other fixes land on dev first, and
+  # the openbsd-dev release should carry an ISO built from them without
+  # waiting for a release to main. Whichever branch ran last wins the asset.
+  publish:
+    name: publish openbsd-dev
+    needs: [build, test]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && needs.build.result == 'success' && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-openbsd-amd64
+          path: dist
+
+      - name: Download screenshot
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-screenshot
+          path: screenshot
+
+      - uses: ./.github/actions/publish-continuous
+        with:
+          tag: openbsd-dev
+          title: OpenBSD (dev)
+          assets-dir: dist
+          screenshot: screenshot/gershwin-on-openbsd.png
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  cleanup:
+    name: purge run ISO artifact
+    needs: [build, test, publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this run's ISO/screenshot artifacts (job-handoff only; ISO is on the release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name != "boot-artifacts") | .id' \
+          | while read -r id; do
+              gh api -X DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id" \
+                && echo "deleted artifact $id"
+            done

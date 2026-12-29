@@ -1,0 +1,310 @@
+#!/bin/sh
+#
+# Build the Gershwin live ISO for OpenBSD.
+#
+# Runs as root on an OpenBSD host of the same release (CI: vmactions/openbsd-vm).
+# To keep the build short it uses existing binaries wherever it can:
+#
+#   - the OpenBSD release sets and the stock GENERIC.MP kernel, as published
+#   - binary packages installed with pkg_add
+#   - a prebuilt Gershwin /System tree (system.tgz from the gershwin-developer
+#     OpenBSD CI job) when GERSHWIN_SYSTEM_TGZ names one; only without it is
+#     Gershwin compiled from source inside the image
+#
+# Layout of the live system: the ISO 9660 file system (Rock Ridge) of the
+# medium is the root file system, mounted read-only by the unmodified kernel.
+# /etc/rc sources /etc/rc.live early, which copies /dev, /etc, /var, /root,
+# /home and /Local into memory file systems (see resources/rc.live).
+#
+# Environment:
+#   CHANNEL              rc | dev, infixed into the ISO name (unset: no infix)
+#   GERSHWIN_SYSTEM_TGZ  path of a prebuilt /System tarball (tar.gz)
+#   GERSHWIN_REF         gershwin-developer ref, when compiling (default main)
+#   GERSHWIN_BRANCH      source-repo branch for checkout.sh, when compiling
+#   OPENBSD_MIRROR       default: /etc/installurl or https://cdn.openbsd.org/pub/OpenBSD
+#   WORKDIR              default /home/gershwin-build (needs about 8 GB)
+#   OUTDIR               default $WORKDIR/iso
+#   STAGES               default "fetch root packages gershwin configure iso"
+
+set -e
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+RES="${HERE}/resources"
+
+CHANNEL="${CHANNEL:-}"
+GERSHWIN_SYSTEM_TGZ="${GERSHWIN_SYSTEM_TGZ:-}"
+GERSHWIN_REF="${GERSHWIN_REF:-main}"
+GERSHWIN_BRANCH="${GERSHWIN_BRANCH:-}"
+WORKDIR="${WORKDIR:-/home/gershwin-build}"
+OUTDIR="${OUTDIR:-${WORKDIR}/iso}"
+STAGES="${STAGES:-fetch root packages gershwin configure iso}"
+
+[ "$(uname -s)" = OpenBSD ] || { echo "This script must run on OpenBSD" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "This script must run as root" >&2; exit 1; }
+
+REL=$(uname -r)                       # 7.8
+RELS=$(echo "$REL" | tr -d .)         # 78
+ARCH=$(uname -m)                      # amd64
+case "$ARCH" in
+amd64) ARCH_STR=x86_64 ;;
+arm64) ARCH_STR=aarch64 ;;
+*) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
+
+if [ -z "${OPENBSD_MIRROR:-}" ]; then
+	OPENBSD_MIRROR=$(cat /etc/installurl 2>/dev/null || true)
+	OPENBSD_MIRROR="${OPENBSD_MIRROR:-https://cdn.openbsd.org/pub/OpenBSD}"
+fi
+RELURL="${OPENBSD_MIRROR}/${REL}/${ARCH}"
+
+DIST="${WORKDIR}/dist"
+ROOT="${WORKDIR}/root"
+SETS="base xbase xshare xfont xserv man"
+# Without a prebuilt /System the image compiles Gershwin and needs the compiler
+[ -n "$GERSHWIN_SYSTEM_TGZ" ] || SETS="$SETS comp"
+
+log() { echo "==> $*"; }
+
+in_root() { chroot "$ROOT" /bin/sh -c "$1"; }
+
+has_stage() { case " $STAGES " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# --- fetch: release sets, kernel and boot loaders, verified with signify ----
+stage_fetch() {
+	mkdir -p "$DIST"
+	cd "$DIST"
+	_files="SHA256.sig bsd.mp cdbr cdboot BOOTX64.EFI BOOTIA32.EFI"
+	for _s in $SETS; do _files="$_files ${_s}${RELS}.tgz"; done
+	for _f in $_files; do
+		[ -s "$_f" ] && continue
+		log "Fetching $_f"
+		ftp -V -o "$_f.part" "${RELURL}/$_f"
+		mv "$_f.part" "$_f"
+	done
+	log "Verifying the release files"
+	# shellcheck disable=SC2086
+	signify -C -q -p "/etc/signify/openbsd-${RELS}-base.pub" -x SHA256.sig \
+	    $(echo "$_files" | sed 's/SHA256.sig//')
+}
+
+# --- root: unpack the sets into the future root file system -----------------
+stage_root() {
+	# The tree holds device nodes and setuid programs and is chrooted into
+	_fs=$(df -P "$WORKDIR" | awk 'NR==2 {print $6}')
+	if mount | grep " on ${_fs} type " | grep -Eq 'nodev|nosuid'; then
+		log "Remounting ${_fs} with dev,suid"
+		mount -u -o dev,suid "$_fs"
+	fi
+
+	if [ -d "$ROOT" ]; then
+		log "Removing the previous root tree"
+		chflags -R noschg "$ROOT" 2>/dev/null || true
+		rm -rf "$ROOT"
+	fi
+	mkdir -p "$ROOT"
+	for _s in $SETS; do
+		log "Unpacking ${_s}${RELS}.tgz"
+		tar -xzphf "${DIST}/${_s}${RELS}.tgz" -C "$ROOT"
+	done
+	log "Unpacking /etc"
+	tar -xzphf "${ROOT}/var/sysmerge/etc.tgz" -C "$ROOT"
+	tar -xzphf "${ROOT}/var/sysmerge/xetc.tgz" -C "$ROOT"
+
+	log "Creating device nodes"
+	(cd "${ROOT}/dev" && sh ./MAKEDEV all)
+
+	install -o root -g wheel -m 700 "${DIST}/bsd.mp" "${ROOT}/bsd"
+	# Package scripts run programs that need libraries from /usr/local/lib
+	mkdir -p "${ROOT}/usr/local/lib"
+	in_root "ldconfig /usr/X11R6/lib /usr/local/lib"
+}
+
+# --- packages: pkg_add inside the tree ---------------------------------------
+stage_packages() {
+	cp /etc/resolv.conf "${ROOT}/etc/resolv.conf"
+	echo "$OPENBSD_MIRROR" >"${ROOT}/etc/installurl"
+	_pkgs=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "${RES}/packages" | tr '\n' ' ')
+	log "Installing packages: $_pkgs"
+	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' pkg_add -I $_pkgs"
+	in_root "ldconfig /usr/X11R6/lib /usr/local/lib"
+}
+
+# --- gershwin: prebuilt /System, or compile ----------------------------------
+stage_gershwin() {
+	if [ -n "$GERSHWIN_SYSTEM_TGZ" ]; then
+		log "Installing the prebuilt Gershwin system from $GERSHWIN_SYSTEM_TGZ"
+		rm -rf "${ROOT}/System"
+		tar -xzpf "$GERSHWIN_SYSTEM_TGZ" -C "$ROOT"
+		chown -R root:wheel "${ROOT}/System"
+	else
+		log "Compiling Gershwin (ref ${GERSHWIN_REF}); this takes a long time"
+		in_root "http_proxy='${http_proxy:-}' pkg_add -I git"
+		in_root "rm -rf /Developer && git clone -b '${GERSHWIN_REF}' https://github.com/gershwin-desktop/gershwin-developer.git /Developer"
+		in_root "/Developer/Library/Scripts/bootstrap.sh"
+		in_root "BRANCH='${GERSHWIN_BRANCH}' /Developer/Library/Scripts/checkout.sh"
+		in_root "cd /Developer && make install"
+	fi
+	[ -x "${ROOT}/System/Library/Tools/LoginWindow" ] ||
+	    { echo "No LoginWindow in the Gershwin system" >&2; exit 1; }
+
+	log "Checking that every Gershwin binary finds its shared libraries"
+	cat >"${ROOT}/tmp/lddcheck.sh" <<'EOF'
+. /System/Library/Makefiles/GNUstep.sh
+find /System -type f -perm -0100 -size +8 2>/dev/null | while read -r f; do
+	ldd "$f" 2>&1 | sed -n "s|.*can't load library '\\(.*\\)'.*|$f: \\1|p"
+done
+EOF
+	_missing=$(in_root "sh /tmp/lddcheck.sh" | sort -u)
+	rm -f "${ROOT}/tmp/lddcheck.sh"
+	if [ -n "$_missing" ]; then
+		echo "$_missing" | head -50
+		echo "Unresolved shared libraries: add the packages to resources/packages" >&2
+		exit 1
+	fi
+}
+
+# --- configure: users, services, live boot hook ------------------------------
+stage_configure() {
+	log "Configuring the live system"
+
+	echo gershwin >"${ROOT}/etc/myname"
+	# fsck and mount refuse an empty fstab
+	echo "# Gershwin live system: no disk file systems" >"${ROOT}/etc/fstab"
+	rm -f "${ROOT}/etc/resolv.conf"
+
+	# The built-in admin account (no password), as dscli creates it elsewhere.
+	# OpenBSD has no name service switch, so it is a real passwd entry too.
+	in_root "groupinfo -e admin || groupadd -g 5000 admin"
+	in_root "userinfo -e admin || useradd -u 5000 -g admin -G wheel,operator -c Administrator -d /Local/Users/admin -s /bin/sh -p '' admin"
+	# dscli init writes the directory plists; on OpenBSD it stops with an
+	# error after that, at the sudoers step it has no rule for
+	in_root ". /System/Library/Makefiles/GNUstep.sh && dscli init" || true
+	[ -f "${ROOT}/Local/Library/DirectoryServices/Users.plist" ] ||
+	    { echo "dscli init did not create the directory" >&2; exit 1; }
+	mkdir -p "${ROOT}/Local/Users/admin" "${ROOT}/Local/Library/Preferences"
+	chown 5000:5000 "${ROOT}/Local/Users/admin"
+	cat >"${ROOT}/Local/Library/Preferences/LoginWindow.plist" <<'EOF'
+{
+    lastLoggedInUser = admin;
+    lastSession = "/System/Library/Scripts/Gershwin.sh";
+}
+EOF
+	echo "permit nopass keepenv :admin" >"${ROOT}/etc/doas.conf"
+
+	# LoginWindow authenticates through PAM service "login"; OpenBSD itself
+	# does not use PAM, so this policy concerns LoginWindow only.
+	mkdir -p "${ROOT}/etc/pam.d"
+	_pamdir=$(dirname "$(find "${ROOT}/usr/local/lib" -name 'pam_permit.so*' | head -1)")
+	_pamdir="${_pamdir#"${ROOT}"}"
+	for _svc in login other; do
+		cat >"${ROOT}/etc/pam.d/${_svc}" <<EOF
+auth      required  ${_pamdir}/pam_permit.so
+account   required  ${_pamdir}/pam_permit.so
+session   required  ${_pamdir}/pam_permit.so
+password  required  ${_pamdir}/pam_permit.so
+EOF
+	done
+
+	# LoginWindow.sh makes these setuid at every start so that users can shut
+	# down from the menu; on the read-only medium it has to be done here
+	for _bin in halt reboot shutdown; do
+		chmod 5755 "${ROOT}/sbin/${_bin}"
+	done
+
+	# LoginWindow starts the X server as /usr/local/bin/Xorg
+	ln -sf /usr/X11R6/bin/Xorg "${ROOT}/usr/local/bin/Xorg"
+
+	install -o root -g wheel -m 555 "${RES}/rc.d/loginwindow" "${RES}/rc.d/gdomap" "${ROOT}/etc/rc.d/"
+	cat >"${ROOT}/etc/rc.conf.local" <<'EOF'
+# Gershwin live system
+library_aslr=NO
+pkg_scripts="messagebus avahi_daemon cupsd gdomap loginwindow"
+EOF
+	grep -q allowaperture "${ROOT}/etc/sysctl.conf" 2>/dev/null ||
+	    cat >>"${ROOT}/etc/sysctl.conf" <<'EOF'
+# X on machines without a DRM driver (vesa)
+machdep.allowaperture=2
+EOF
+	cat >"${ROOT}/etc/boot.conf" <<'EOF'
+set image /bsd
+set timeout 3
+EOF
+
+	# The live hook. /etc/rc unmounts everything but the root and then mounts
+	# what fstab lists; the live system creates its memory file systems at
+	# that point instead.
+	install -o root -g wheel -m 644 "${RES}/rc.live" "${ROOT}/etc/rc.live"
+	if ! grep -q rc.live "${ROOT}/etc/rc"; then
+		sed 's|^umount -a >/dev/null 2>&1$|. /etc/rc.live|' "${ROOT}/etc/rc" >"${ROOT}/etc/rc.new"
+		grep -q '^\. /etc/rc.live$' "${ROOT}/etc/rc.new" ||
+		    { echo "Could not hook rc.live into /etc/rc" >&2; exit 1; }
+		cat "${ROOT}/etc/rc.new" >"${ROOT}/etc/rc"
+		rm -f "${ROOT}/etc/rc.new"
+	fi
+	# No disk file systems to check
+	: >"${ROOT}/fastboot"
+	ln -sf /usr/share/zoneinfo/UTC "${ROOT}/etc/localtime"
+
+	# Nothing can be relinked on a read-only system, and the installer
+	# leftovers are not needed
+	rm -rf "${ROOT}/usr/share/relink" "${ROOT}/var/sysmerge" "${ROOT}/etc/rc.firsttime"
+	rm -rf "${ROOT}/tmp/"* "${ROOT}/var/tmp/"* "${ROOT}/Developer"
+	rm -f "${ROOT}/var/run/LoginWindow.autologin"
+	mkdir -p "${ROOT}/Volumes" "${ROOT}/Network"
+
+	# GitHub release assets are limited to 2 GB and nothing on the medium is
+	# compressed. An image made from the prebuilt /System has no compiler,
+	# so the static libraries and headers of the packages (about 1 GB) are
+	# of no use there.
+	if [ -n "$GERSHWIN_SYSTEM_TGZ" ]; then
+		log "Removing static libraries, headers and package documentation"
+		find "${ROOT}/usr/lib" "${ROOT}/usr/X11R6/lib" "${ROOT}/usr/local/lib" \
+		    -type f -name '*.a' -exec rm -f {} +
+		rm -rf "${ROOT}/usr/local/include" "${ROOT}/usr/X11R6/include" \
+		    "${ROOT}/usr/local/share/doc" "${ROOT}/usr/local/share/gtk-doc" \
+		    "${ROOT}/usr/local/share/gir-1.0"
+	fi
+}
+
+# --- iso: BIOS + UEFI bootable ISO 9660 image --------------------------------
+stage_iso() {
+	command -v xorriso >/dev/null || pkg_add -I xorriso
+
+	# El Torito boot images: cdbr (BIOS; loads /cdboot) and a FAT image
+	# holding the EFI boot loaders, as on the OpenBSD install media
+	install -m 644 "${DIST}/cdbr" "${ROOT}/cdbr"
+	install -m 644 "${DIST}/cdboot" "${ROOT}/cdboot"
+	log "Creating the EFI boot image"
+	_efi="${WORKDIR}/eficdboot"
+	_mnt="${WORKDIR}/efimnt"
+	rm -f "$_efi"
+	dd if=/dev/zero of="$_efi" bs=512 count=2880 2>/dev/null
+	_vnd=$(vnconfig "$_efi")
+	newfs_msdos -F 12 -L EFISYS "/dev/r${_vnd}c" >/dev/null
+	mkdir -p "$_mnt"
+	mount -t msdos "/dev/${_vnd}c" "$_mnt"
+	mkdir -p "${_mnt}/efi/boot"
+	cp "${DIST}/BOOTX64.EFI" "${_mnt}/efi/boot/bootx64.efi"
+	cp "${DIST}/BOOTIA32.EFI" "${_mnt}/efi/boot/bootia32.efi"
+	umount "$_mnt"
+	vnconfig -u "$_vnd"
+	install -m 644 "$_efi" "${ROOT}/eficdboot"
+
+	# The boot loaders read plain ISO 9660 names, not Rock Ridge: -l -d -N
+	# keep /etc/boot.conf from being stored as BOOT.CON;1
+	mkdir -p "$OUTDIR"
+	rm -f "${OUTDIR}"/*.iso
+	ISO="${OUTDIR}/gershwin-on-openbsd-${CHANNEL:+${CHANNEL}-}$(date -u +%Y%m%d%H%M%S)-${ARCH_STR}.iso"
+	log "Writing $ISO"
+	xorriso -as mkisofs -quiet \
+	    -R -l -d -N -V GERSHWIN -A "Gershwin on OpenBSD ${REL}" \
+	    -b cdbr -no-emul-boot -c boot.catalog \
+	    -eltorito-alt-boot -e eficdboot -no-emul-boot \
+	    -o "$ISO" "$ROOT"
+	ls -l "$ISO"
+}
+
+for _stage in fetch root packages gershwin configure iso; do
+	has_stage "$_stage" && "stage_${_stage}"
+done
+log "Done"

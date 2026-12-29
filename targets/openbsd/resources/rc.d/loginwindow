@@ -1,0 +1,14 @@
+#!/bin/ksh
+#
+# Gershwin LoginWindow: starts the X server and the graphical login.
+
+daemon="/System/Library/Scripts/LoginWindow.sh"
+
+. /etc/rc.d/rc.subr
+
+# LoginWindow.sh ends in "exec LoginWindow"
+pexp="LoginWindow"
+rc_bg=YES
+rc_reload=NO
+
+rc_cmd $1

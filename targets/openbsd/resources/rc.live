@@ -1,0 +1,51 @@
+# Gershwin live system: early boot hook, sourced from /etc/rc in place of
+# its "umount -a", before anything is written.
+#
+# The root file system is the read-only ISO 9660 file system of the boot
+# medium, mounted directly by the stock GENERIC.MP kernel. OpenBSD has no
+# union or compressed file system, so everything that has to be writable is
+# copied into memory file systems here, before the rest of /etc/rc runs.
+# /usr, /usr/local and /System stay read-only on the medium.
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+
+if ! mount | grep -q ' on /tmp type mfs'; then
+	echo 'live: creating memory file systems'
+
+	_physmb=$(($(sysctl -n hw.physmem) / 1048576))
+	# /Local holds the home directories; give it a quarter of the RAM
+	_localmb=$((_physmb / 4))
+	[ "$_localmb" -lt 256 ] && _localmb=256
+
+	mount_mfs -s 512m swap /tmp
+	chmod 1777 /tmp
+
+	# mfs_copy size dir: replace dir by a writable copy of itself
+	mfs_copy() {
+		tar -cf "/tmp/.live.tar" -C "$2" . &&
+		    mount_mfs -s "$1" swap "$2" &&
+		    tar -xpf "/tmp/.live.tar" -C "$2"
+		rm -f "/tmp/.live.tar"
+	}
+
+	mfs_copy 8m /dev
+	mfs_copy 64m /etc
+	mfs_copy 768m /var
+	mfs_copy 128m /root
+	mfs_copy 128m /home
+	mfs_copy "${_localmb}m" /Local
+
+	# Bring up every Ethernet interface with DHCP and IPv6 autoconf
+	for _if in $(ifconfig | sed -n 's/^\([a-z]*[0-9]*\): flags=.*/\1/p'); do
+		case $_if in
+		lo[0-9]*|enc[0-9]*|pflog[0-9]*|wg[0-9]*) continue ;;
+		esac
+		ifconfig "$_if" 2>/dev/null | grep -q 'lladdr' || continue
+		[ -e "/etc/hostname.$_if" ] && continue
+		printf 'inet autoconf\ninet6 autoconf\n' >"/etc/hostname.$_if"
+		chmod 640 "/etc/hostname.$_if"
+	done
+
+	unset _physmb _localmb _if
+fi

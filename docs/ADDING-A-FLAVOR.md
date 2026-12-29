@@ -41,6 +41,7 @@ never another distro's container:
 | devuan    | **custom** image `targets/devuan/ci/containers/Dockerfile` (Devuan repo + keyring + Devuan's `debootstrap`) | `debootstrap` + grub + xorriso |
 | archlinux | stock `archlinux:latest` `--privileged`   | `mkarchiso` |
 | freebsd / nextbsd | `vmactions/freebsd-vm`            | `makefs` → `mkuzip` → `mkisoimages.sh` |
+| openbsd   | `vmactions/openbsd-vm`                    | release sets + `pkg_add` + prebuilt `/System` → `xorriso` |
 
 Use a **stock** distro image where one exists; only add a `ci/containers/Dockerfile`
 when the stock image lacks the tooling/keyring (as Devuan does). The container is
