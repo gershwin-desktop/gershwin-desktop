@@ -1,0 +1,17 @@
+#!/bin/sh
+#
+# Start LoginWindow once the console gettys are up.
+#
+# rc starts this in the background at the end of the boot; init starts the
+# gettys right after. getty revokes its terminal, and an X server that is
+# probing the console at that moment loses its descriptor and gives up with
+# "No drivers available / no screens found". So let getty go first.
+
+i=0
+while [ "$i" -lt 30 ] && ! pgrep -qf 'getty.*ttyC0'; do
+	sleep 1
+	i=$((i + 1))
+done
+sleep 2
+
+exec /System/Library/Scripts/LoginWindow.sh

@@ -5,6 +5,8 @@ name: dev-openbsd
 # runs in an OpenBSD VM and assembles the ISO from existing binaries: release
 # sets, the stock kernel, binary packages and the /System tree that the
 # gershwin-developer OpenBSD CI job already built (see targets/openbsd/build.sh).
+# There is no rc-openbsd workflow for now: the Gershwin build from main does not
+# come up on OpenBSD yet (Workspace never shows), so only the dev channel is built.
 # The prebuilt /System is tied to the OpenBSD release it was built on, so
 # OPENBSD_RELEASE must match the release of that CI job.
 

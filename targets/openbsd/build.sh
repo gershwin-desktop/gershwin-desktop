@@ -253,6 +253,8 @@ EOF
 	ln -sf /usr/X11R6/bin/Xorg "${ROOT}/usr/local/bin/Xorg"
 
 	install -o root -g wheel -m 555 "${RES}/rc.d/loginwindow" "${RES}/rc.d/gdomap" "${ROOT}/etc/rc.d/"
+	install -o root -g wheel -m 555 "${RES}/loginwindow-start" \
+	    "${ROOT}/usr/local/libexec/gershwin-loginwindow-start"
 	cat >"${ROOT}/etc/rc.conf.local" <<'EOF'
 # Gershwin live system
 library_aslr=NO
