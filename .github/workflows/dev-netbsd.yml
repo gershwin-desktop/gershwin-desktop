@@ -11,6 +11,10 @@ name: dev-netbsd
 
 on:
   workflow_dispatch:
+  # TEMPORARY, for one run that boots the ISO built without Setup
+  # Assistant; removed again in the next commit.
+  pull_request:
+    paths: ['.github/workflows/dev-netbsd.yml']
 
 permissions:
   contents: write
