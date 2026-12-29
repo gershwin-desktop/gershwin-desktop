@@ -39,6 +39,22 @@ Gershwin offers Workspace, Terminal, TextEdit, System Preferences, a native Wind
 
 Please see the [wiki](https://github.com/gershwin-desktop/gershwin-desktop/wiki) for more information.
 
+## Live ISO login (NextBSD)
+
+The live ISO boots to a login window. Log in as the built-in **`admin`** user with **no password**: enter `admin` and leave the password field empty.
+
+**There is no root password.** Root is locked, so logging in as root at the console, `su` and `ssh root@…` all fail no matter what you type. This matches macOS: `admin` is an administrator and gets root through `sudo`.
+
+| To… | Run |
+| --- | --- |
+| Run one command as root | `sudo <command>` |
+| Get a root shell (instead of `su`) | `sudo -s` |
+| Enable root login | `sudo passwd root` |
+
+When `sudo` asks for a password, press Enter (`admin`'s password is empty).
+
+Single-user mode doesn't need a root password, so you can still use it for recovery.
+
 ## Building the live ISOs
 
 This repository builds the Gershwin live ISOs for several base OSes (FreeBSD,
