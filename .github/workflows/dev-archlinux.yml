@@ -8,11 +8,6 @@ name: dev-archlinux
 # Trigger: targets/archlinux/** or shared .github/actions/**; README never builds.
 
 on:
-  push:
-    branches: [main]
-    paths: ['targets/archlinux/**', '.github/actions/**', '.github/workflows/dev-archlinux.yml']
-  pull_request:
-    paths: ['targets/archlinux/**', '.github/actions/**', '.github/workflows/dev-archlinux.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:

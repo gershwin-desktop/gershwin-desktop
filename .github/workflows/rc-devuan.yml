@@ -8,11 +8,6 @@ name: rc-devuan
 # Trigger: targets/devuan/** or shared .github/actions/**; README never builds.
 
 on:
-  push:
-    branches: [main]
-    paths: ['targets/devuan/**', '.github/actions/**', '.github/workflows/rc-devuan.yml']
-  pull_request:
-    paths: ['targets/devuan/**', '.github/actions/**', '.github/workflows/rc-devuan.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:
