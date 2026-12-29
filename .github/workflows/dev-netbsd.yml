@@ -11,10 +11,6 @@ name: dev-netbsd
 
 on:
   workflow_dispatch:
-  # TEMPORARY, for one run that checks the package list change; removed again
-  # in the next commit.
-  pull_request:
-    paths: ['targets/netbsd/**']
 
 permissions:
   contents: write
