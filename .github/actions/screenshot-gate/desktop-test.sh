@@ -189,6 +189,19 @@ else
     echo "[desktop-test] 1/5 PASS: desktop is up"
 fi
 
+# --- 1b. an application that crashed at login ----------------------------------
+# GNUstep's "Critical Error in <application>" panel has one button, Abort, which
+# is its default: Enter dismisses it and the rest of the desktop can still be
+# checked and photographed. The crash itself is a failure of the image, recorded
+# with the application's name (Setup Assistant, seen on NetBSD under KVM).
+if has 'Critical[[:space:]]*Error[[:space:]]*in' "$text"; then
+    crashed=$(printf '%s' "$text" | tr '\n' ' ' | sed -n 's/.*Critical[[:space:]]*Error[[:space:]]*in[[:space:]]*\([[:alnum:]]*\).*/\1/p')
+    printf '%s\n' "$text" | sed 's/^/[ocr] /'
+    gate_fail "${crashed:-an application} crashed at login" "a 'Critical Error in ${crashed:-?}' panel is up"
+    key ret; sleep 3
+    sa=0
+fi
+
 # --- 2. discover the Command modifier -----------------------------------------
 MOD=""; RUN_KEYS=""
 # With Setup Assistant in front the Run… chord would go to it, so probe with
