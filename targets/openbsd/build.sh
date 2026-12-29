@@ -65,6 +65,9 @@ SETS="base xbase xshare xfont xserv man"
 
 log() { echo "==> $*"; }
 
+log "Build host: $(sysctl -n kern.version | head -1)"
+log "Host syspatches: $(syspatch -l 2>/dev/null | tr '\n' ' ')"
+
 in_root() { chroot "$ROOT" /bin/sh -c "$1"; }
 
 has_stage() { case " $STAGES " in *" $1 "*) return 0 ;; esac; return 1; }
