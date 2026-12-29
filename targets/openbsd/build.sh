@@ -7,7 +7,8 @@
 #
 #   - the OpenBSD release sets and the stock GENERIC.MP kernel, as published,
 #     plus the errata patches (syspatch) that the build host has installed
-#   - binary packages installed with pkg_add
+#   - binary packages installed with pkg_add; the list is gershwin-developer's
+#     Library/OSSupport/openbsd.txt
 #   - a prebuilt Gershwin /System tree (system.tgz from the gershwin-developer
 #     OpenBSD CI job) when GERSHWIN_SYSTEM_TGZ names one; only without it is
 #     Gershwin compiled from source inside the image
@@ -20,7 +21,8 @@
 # Environment:
 #   CHANNEL              rc | dev, infixed into the ISO name (unset: no infix)
 #   GERSHWIN_SYSTEM_TGZ  path of a prebuilt /System tarball (tar.gz)
-#   GERSHWIN_REF         gershwin-developer ref, when compiling (default main)
+#   GERSHWIN_REF         gershwin-developer ref: package list, and source when
+#                        compiling (default main)
 #   GERSHWIN_BRANCH      source-repo branch for checkout.sh, when compiling
 #   OPENBSD_MIRROR       default: /etc/installurl or https://cdn.openbsd.org/pub/OpenBSD
 #   WORKDIR              default /home/gershwin-build (needs about 8 GB)
@@ -64,6 +66,11 @@ SETS="base xbase xshare xfont xserv man"
 # Without a prebuilt /System the image compiles Gershwin and needs the compiler
 [ -n "$GERSHWIN_SYSTEM_TGZ" ] || SETS="$SETS comp"
 
+# Packages of gershwin-developer's Library/OSSupport/openbsd.txt that the live
+# system does not need (build tools), as an extended regular expression
+BUILD_ONLY_PKGS="gmake|cmake|git|autoconf|automake|libtool|wget|libXrandr"
+OSSUPPORT_URL="https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${GERSHWIN_REF}/Library/OSSupport/openbsd.txt"
+
 log() { echo "==> $*"; }
 
 # Errata patches installed on the build host, oldest first
@@ -80,6 +87,11 @@ has_stage() { case " $STAGES " in *" $1 "*) return 0 ;; esac; return 1; }
 stage_fetch() {
 	mkdir -p "$DIST"
 	cd "$DIST"
+	if [ ! -s ossupport-openbsd.txt ]; then
+		log "Fetching the package list from gershwin-developer (${GERSHWIN_REF})"
+		ftp -V -o ossupport-openbsd.txt.part "$OSSUPPORT_URL"
+		mv ossupport-openbsd.txt.part ossupport-openbsd.txt
+	fi
 	_files="SHA256.sig bsd.mp cdbr cdboot BOOTX64.EFI BOOTIA32.EFI"
 	for _s in $SETS; do _files="$_files ${_s}${RELS}.tgz"; done
 	for _f in $_files; do
@@ -161,7 +173,12 @@ stage_root() {
 stage_packages() {
 	cp /etc/resolv.conf "${ROOT}/etc/resolv.conf"
 	echo "$OPENBSD_MIRROR" >"${ROOT}/etc/installurl"
-	_pkgs=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "${RES}/packages" | tr '\n' ' ')
+	# The package list is gershwin-developer's own (Library/OSSupport/openbsd.txt
+	# at the ref the system was built from), minus what is only needed to
+	# compile Gershwin and libXrandr, which OpenBSD has in the xbase set.
+	_pkgs=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "${DIST}/ossupport-openbsd.txt" |
+	    grep -Ev "^(${BUILD_ONLY_PKGS})(-[0-9].*)?\$" | tr '\n' ' ')
+	[ -n "$_pkgs" ] || { echo "Empty package list" >&2; exit 1; }
 	log "Installing packages: $_pkgs"
 	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' pkg_add -I $_pkgs"
 	in_root "ldconfig /usr/X11R6/lib /usr/local/lib"
@@ -196,7 +213,7 @@ EOF
 	rm -f "${ROOT}/tmp/lddcheck.sh"
 	if [ -n "$_missing" ]; then
 		echo "$_missing" | head -50
-		echo "Unresolved shared libraries: add the packages to resources/packages" >&2
+		echo "Unresolved shared libraries: add the packages to gershwin-developer Library/OSSupport/openbsd.txt" >&2
 		exit 1
 	fi
 }
