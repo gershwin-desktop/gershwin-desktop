@@ -79,6 +79,22 @@ PKG_ABI="NextBSD:$((NBOSVERSION / 100000)):${ABIARCH}"
 # nextbsd-pkg flat repo: per-arch rolling release tag (continuous-<arch>).
 PKG_REPO_URL="https://github.com/nextbsd-redux/nextbsd-pkg/releases/download/continuous-${ARCH}"
 
+# BASE_SNAPSHOT_DIR (CI): a directory kept across runs that holds the rootfs as
+# it is once steps 1 to 3 and the core libraries (GNUstep) are done, which
+# changes far less often than Gershwin itself. With a snapshot in it the build
+# starts from there; without one it is made on the way. The CI names it after
+# base-key.sh's hash of everything that goes into it. Unset: no snapshot.
+BASE_SNAPSHOT_DIR="${BASE_SNAPSHOT_DIR:-}"
+# CCACHE_HOST_DIR (CI): a directory kept across runs for the compiler cache of
+# a native build, see ccache.sh. Unset: no cache.
+CCACHE_HOST_DIR="${CCACHE_HOST_DIR:-}"
+# The repositories "make corelibs" builds; their sources are in the snapshot,
+# patched as they were built. (The parts of gershwin-components it builds as
+# well are in base-key.sh.)
+BASE_REPOS="gershwin-system gershwin-assets swift-corelibs-libdispatch tools-make libobjc2 libs-base libs-gui libs-back libs-av"
+BASE_RESTORED=
+[ -z "$BASE_SNAPSHOT_DIR" ] || [ ! -s "$BASE_SNAPSHOT_DIR/rootfs.tar.zst" ] || BASE_RESTORED=1
+
 rm -rf "$WORK"
 mkdir -p "$WORK" "$ROOTFS" "$OUT"
 
@@ -89,8 +105,6 @@ mkdir -p "$WORK" "$ROOTFS" "$OUT"
 #    (`pkg -r $ROOTFS`, no chroot) — the NextBSD-* packages ship no exec'ing
 #    post-install scripts, so this is arch-agnostic.
 # ---------------------------------------------------------------------------
-echo "==> pkg install NextBSD-everything into rootfs (ABI $PKG_ABI, stamp $IMG_DATE)"
-
 # BOOTSTRAP pkg TLS: rehash the build VM's CA store so pkg can fetch the NextBSD
 # flat repo over https (GitHub release assets). certctl ships in the base VM.
 certctl rehash 2>/dev/null || true
@@ -135,6 +149,13 @@ export ASSUME_ALWAYS_YES=yes
 PKG="env ABI=$PKG_ABI OSVERSION=$NBOSVERSION $NBPKG"
 _tabi=$($PKG config ABI) || _tabi=
 [ "$_tabi" = "$PKG_ABI" ] || { echo "ERROR: nextbsd-contrib's pkg-static does not know the ABI ${PKG_ABI} (got '${_tabi}')" >&2; exit 1; }
+
+# The packages registered in the rootfs before Gershwin is built; the check
+# before makefs proves that none was evicted by a later transaction.
+BASE_PKGS="$WORK/base-packages.txt"
+
+assemble_base() {   # steps 1 to 3: the rootfs from packages
+echo "==> pkg install NextBSD-everything into rootfs (ABI $PKG_ABI, stamp $IMG_DATE)"
 
 # Darwin /private layout BEFORE anything is installed: etc, var and tmp are
 # relative symlinks into private/ from the start, as on Darwin. pkg's database
@@ -186,25 +207,8 @@ fi
 # can prove none of it was evicted by the later Gershwin transactions.
 # Taken from the rootfs pkg db instead of a hardcoded list so it follows the
 # package set (arch-specific packages such as the amd64 kexts included).
-BASE_PKGS="$WORK/base-packages.txt"
 $PKG query '%n' | sort > "$BASE_PKGS"
 [ -s "$BASE_PKGS" ] || { echo "ERROR: NextBSD-everything install registered no packages" >&2; exit 1; }
-
-# Fail the build if any package in the given list is no longer registered in the
-# rootfs pkg db. Later pkg transactions run with ASSUME_ALWAYS_YES, so a file
-# conflict with a newly pulled-in port silently deinstalls the base package that
-# co-owns the path (once shipped an ISO without the kexts, green CI).
-assert_pkgs_installed() {
-    _missing=""
-    while read -r _p; do
-        $PKG info -e "$_p" || _missing="$_missing $_p"
-    done < "$1"
-    if [ -n "$_missing" ]; then
-        echo "ERROR: packages evicted from the rootfs during the build (pkg file conflict under ASSUME_ALWAYS_YES?):" >&2
-        for _p in $_missing; do echo "  $_p" >&2; done
-        exit 1
-    fi
-}
 
 # ---------------------------------------------------------------------------
 # 2. Runtime skeleton, then seed the pkg-free /etc. (The /etc,/var,/tmp ->
@@ -253,6 +257,61 @@ NextBSD: {
 }
 CONF
 # No /usr/local/etc/pkg.conf: NextBSD's pkg reads /private/etc/pkg.conf.
+}   # assemble_base
+
+# Fail the build if any package in the given list is no longer registered in the
+# rootfs pkg db. Later pkg transactions run with ASSUME_ALWAYS_YES, so a file
+# conflict with a newly pulled-in port silently deinstalls the base package that
+# co-owns the path (once shipped an ISO without the kexts, green CI).
+assert_pkgs_installed() {
+    _missing=""
+    while read -r _p; do
+        $PKG info -e "$_p" || _missing="$_missing $_p"
+    done < "$1"
+    if [ -n "$_missing" ]; then
+        echo "ERROR: packages evicted from the rootfs during the build (pkg file conflict under ASSUME_ALWAYS_YES?):" >&2
+        for _p in $_missing; do echo "  $_p" >&2; done
+        exit 1
+    fi
+}
+
+# Leaves out what is mounted into the rootfs, what is downloaded again anyway,
+# and the sources of everything that is not part of the base. The ^ ties a
+# pattern to the top: without it bsdtar also leaves out /usr/include/dev.
+save_base() {
+    echo "==> saving the base snapshot"
+    mkdir -p "$BASE_SNAPSHOT_DIR"
+    set -- --exclude '^./dev' --exclude '^./nxb' --exclude '^./nxbt' \
+        --exclude '^./private/var/cache' --exclude '^./private/var/db/pkg/repos' \
+        --exclude '^./private/etc/resolv.conf'
+    for _d in "$ROOTFS"/Developer/Library/Sources/*; do
+        case " $BASE_REPOS " in
+          *" ${_d##*/} "*) ;;
+          *) set -- "$@" --exclude "^./Developer/Library/Sources/${_d##*/}" ;;
+        esac
+    done
+    tar -C "$ROOTFS" --one-file-system "$@" -cf "$WORK/base.tar" .
+    zstd -q -T0 -3 --rm -o "$WORK/base.tar.zst" "$WORK/base.tar"
+    cp "$BASE_PKGS" "$BASE_SNAPSHOT_DIR/base-packages.txt"
+    # Last, and by its final name only when complete: it makes the snapshot.
+    mv "$WORK/base.tar.zst" "$BASE_SNAPSHOT_DIR/rootfs.tar.zst"
+    ls -lh "$BASE_SNAPSHOT_DIR"
+}
+
+restore_base() {
+    echo "==> restoring the base snapshot"
+    zstd -q -dc "$BASE_SNAPSHOT_DIR/rootfs.tar.zst" > "$WORK/base.tar"
+    tar -C "$ROOTFS" -xpf "$WORK/base.tar"
+    rm "$WORK/base.tar"
+    mkdir -p "$ROOTFS/dev" "$ROOTFS/private/var/cache/pkg"
+    cp "$BASE_SNAPSHOT_DIR/base-packages.txt" "$BASE_PKGS"
+}
+
+if [ -n "$BASE_RESTORED" ]; then
+    restore_base
+else
+    assemble_base
+fi
 
 # ---------------------------------------------------------------------------
 # 4. Version identity — the SAME /etc/os-release nextbsd-redux/nextbsd build.sh
@@ -277,9 +336,11 @@ VERSION_ID="15.1"
 HOME_URL="https://nextbsd.org"
 OSREL
 if [ ! -x "$ROOTFS/bin/nextbsd-version" ]; then
-    cat > "$ROOTFS/bin/nextbsd-version" <<NBV
+    # Reads the version, so that it is right in an image built from a snapshot.
+    cat > "$ROOTFS/bin/nextbsd-version" <<'NBV'
 #!/bin/sh
-echo "NextBSD ${IMG_DATE}"
+. /etc/os-release
+echo "NextBSD $VERSION"
 NBV
     chmod 0555 "$ROOTFS/bin/nextbsd-version"
 fi
@@ -312,24 +373,54 @@ if [ -n "${PKG_CACHE_HOST_DIR:-}" ]; then
     mkdir -p "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
     mount -t nullfs "$PKG_CACHE_HOST_DIR" "$ROOTFS/var/cache/pkg"
 fi
+if [ -n "$BASE_RESTORED" ]; then
+    mv "$ROOTFS/Developer" "$ROOTFS/Developer.base"
+fi
 chroot "$ROOTFS" /bin/sh -eu -c '
     '"$CHROOT_ENV"'
     git clone --depth 1 -b '"$GERSHWIN_REF"' '"$GERSHWIN_REPO"' /Developer
     cd /Developer
     sh Library/Scripts/bootstrap.sh
 '
+if [ -n "$BASE_RESTORED" ]; then
+    mkdir -p "$ROOTFS/Developer/Library/Sources"
+    mv "$ROOTFS"/Developer.base/Library/Sources/* "$ROOTFS/Developer/Library/Sources/"
+    rm -rf "$ROOTFS/Developer.base"
+fi
 # The image's compiler is NextBSD-toolchain's (step 1); the cross build swaps
 # in the VM's own clang for the Gershwin build only.
 if [ -n "$XTOOLS" ]; then
     xtools_cc_enter
 fi
-chroot "$ROOTFS" /bin/sh -eu -c '
-    '"$CHROOT_ENV"'
-    [ "$(uname -s)" = NextBSD ]
-    cd /Developer
-    SHALLOW=1 BRANCH='"$GERSHWIN_BRANCH"' sh Library/Scripts/checkout.sh
-    make install
-'
+if [ -n "$CCACHE_HOST_DIR" ]; then
+    . "$CWD/ccache.sh"
+    ccache_enter
+fi
+in_developer() {   # runs $1 in the /Developer of the rootfs
+    chroot "$ROOTFS" /bin/sh -eu -c "$CHROOT_ENV
+        [ \"\$(uname -s)\" = NextBSD ]
+        cd /Developer
+        $1"
+}
+CHECKOUT="SHALLOW=1 BRANCH=$GERSHWIN_BRANCH sh Library/Scripts/checkout.sh"
+if [ -z "$BASE_SNAPSHOT_DIR" ]; then
+    in_developer "$CHECKOUT
+        make install"
+else
+    if [ -n "$BASE_RESTORED" ]; then
+        in_developer "SKIP_REPOS='$BASE_REPOS' $CHECKOUT"
+    else
+        in_developer "$CHECKOUT
+            make corelibs"
+        save_base
+    fi
+    # What "make install" builds after the core libraries, in its order.
+    in_developer "make systempreferences filer eau-theme terminal textedit \
+        windowmanager components tooling"
+fi
+if [ -n "$CCACHE_HOST_DIR" ]; then
+    ccache_leave
+fi
 if [ -n "$XTOOLS" ]; then
     xtools_cc_leave
 fi
@@ -675,11 +766,20 @@ cp "$WORK/rootfs.uzip" "$ISOROOT/rootfs.uzip"
 # Use FreeBSD's stock release scripts from src.txz (matching the base version),
 # exactly as nextbsd-redux/nextbsd does — the full tree resolves mkisoimages.sh's
 # relative sources (scripts/tools.subr, tools/boot/install-boot.sh).
-echo "==> fetching FreeBSD ${FREEBSD_VERSION} src.txz for release scripts"
+# The two directories it needs are kept beside the base snapshot: unpacking the
+# whole archive for them takes longer than making the ISO.
 SRC="$WORK/freebsd-src"
 mkdir -p "$SRC"
-fetch -o "$WORK/src.txz" "https://download.freebsd.org/ftp/releases/${ARCH}/${FREEBSD_VERSION}-RELEASE/src.txz"
-tar -xJf "$WORK/src.txz" -C "$SRC"
+RELEASE_SCRIPTS="${BASE_SNAPSHOT_DIR:-$WORK}/release-scripts-${ARCH}-${FREEBSD_VERSION}.tar"
+if [ ! -s "$RELEASE_SCRIPTS" ]; then
+    echo "==> fetching FreeBSD ${FREEBSD_VERSION} src.txz for release scripts"
+    fetch -o "$WORK/src.txz" "https://download.freebsd.org/ftp/releases/${ARCH}/${FREEBSD_VERSION}-RELEASE/src.txz"
+    tar -xJf "$WORK/src.txz" -C "$SRC" usr/src/release usr/src/tools/boot
+    tar -C "$SRC" -cf "$WORK/release-scripts.tar" usr
+    mv "$WORK/release-scripts.tar" "$RELEASE_SCRIPTS"
+    rm -rf "${SRC:?}/usr" "$WORK/src.txz"
+fi
+tar -xf "$RELEASE_SCRIPTS" -C "$SRC"
 MKISO=$(find "$SRC" -path "*/release/${ARCH}/mkisoimages.sh" 2>/dev/null | head -1)
 [ -n "$MKISO" ] || { echo "ERROR: mkisoimages.sh not found in src.txz" >&2; exit 1; }
 
