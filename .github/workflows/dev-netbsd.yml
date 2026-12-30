@@ -1,0 +1,170 @@
+name: dev-netbsd
+
+# NetBSD flavor: build -> gate -> publish, on EVERY run. Same shared layer as
+# the other flavors (free-disk, screenshot-gate, publish-continuous); only the
+# inline build differs. Nearly everything on this ISO is an existing binary:
+# the NetBSD release sets, pkgsrc packages, and Gershwin itself from the
+# /System tarball gershwin-developer's CI builds on NetBSD. Only when no such
+# tarball can be fetched does build.sh compile Gershwin in the image.
+# Trigger: by hand only for now (Actions -> dev-netbsd -> Run workflow). Not on
+# pushes or pull requests, and not part of dev-all.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (netbsd amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/free-disk
+
+      - name: Resolve gershwin-developer ref (dev if it exists, else main)
+        id: gd
+        run: |
+          if git ls-remote --exit-code --heads https://github.com/gershwin-desktop/gershwin-developer.git dev >/dev/null 2>&1; then
+            echo "ref=dev" >> "$GITHUB_OUTPUT"; echo "gershwin-developer: using dev branch"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"; echo "gershwin-developer: no dev branch — using main"
+          fi
+
+      # Existing binaries first: the /System that gershwin-developer's CI built
+      # on NetBSD, from the newest run of the branch that still has its
+      # artifact and finished the build. Without one the ISO build compiles
+      # Gershwin itself, which takes a multiple of the time.
+      - name: Fetch prebuilt Gershwin for NetBSD
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GD_REF: ${{ steps.gd.outputs.ref }}
+        run: |
+          repo=gershwin-desktop/gershwin-developer
+          mkdir -p targets/netbsd/prebuilt
+          ids=$(gh api "/repos/$repo/actions/artifacts?name=gershwin-netbsd-111-amd64&per_page=50" \
+                  --jq ".artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$GD_REF\") | .id" || true)
+          for id in $ids; do
+            rm -rf prebuilt.tmp && mkdir prebuilt.tmp
+            gh api "/repos/$repo/actions/artifacts/$id/zip" > prebuilt.tmp/a.zip || continue
+            unzip -q prebuilt.tmp/a.zip -d prebuilt.tmp || continue
+            if [ -s prebuilt.tmp/system.txz ] && [ ! -e prebuilt.tmp/BUILD-FAILED ]; then
+              mv prebuilt.tmp/system.txz targets/netbsd/prebuilt/system.txz
+              cp prebuilt.tmp/pkgsrc-repository.txt targets/netbsd/prebuilt/ 2>/dev/null || true
+              echo "Using the prebuilt Gershwin of gershwin-developer artifact $id ($GD_REF)"
+              break
+            fi
+          done
+          rm -rf prebuilt.tmp
+          [ -s targets/netbsd/prebuilt/system.txz ] || echo "No prebuilt Gershwin found: it will be compiled in the image"
+
+      - name: Build ISO inside NetBSD VM
+        uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          usesh: true
+          sync: rsync
+          copyback: true
+          cpu: 4
+          mem: 8192
+          run: |
+            set -e
+            export CHANNEL=dev
+            export GERSHWIN_REF=${{ steps.gd.outputs.ref }}
+            export GERSHWIN_BRANCH=dev
+            if [ -s targets/netbsd/prebuilt/system.txz ]; then
+              export GERSHWIN_SYSTEM="$(pwd)/targets/netbsd/prebuilt/system.txz"
+              if [ -s targets/netbsd/prebuilt/pkgsrc-repository.txt ]; then
+                # The packages have to be the ones that /System was linked against.
+                export PKG_PATH="$(head -1 targets/netbsd/prebuilt/pkgsrc-repository.txt)"
+              fi
+            fi
+            export WORKDIR=/usr/obj/gershwin-netbsd
+            /bin/sh targets/netbsd/build.sh
+            ls -lh "$WORKDIR/iso/"
+            mkdir -p out
+            cp "$WORKDIR"/iso/*.iso out/
+            rm -rf targets/netbsd/prebuilt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gershwin-netbsd-amd64
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  test:
+    name: boot + login + screenshot (netbsd amd64)
+    needs: [build]
+    if: ${{ needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download fresh build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-netbsd-amd64
+          path: artifacts
+
+      - uses: ./.github/actions/screenshot-gate
+        with:
+          flavor: netbsd
+          iso-dir: artifacts
+          arch: amd64
+          soft-fail: true
+
+  # A dev run publishes too: the size and other fixes land on dev first, and
+  # the netbsd-dev release should carry an ISO built from them without
+  # waiting for a release to main. Whichever branch ran last wins the asset.
+  publish:
+    name: publish netbsd-dev
+    needs: [build, test]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && needs.build.result == 'success' && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: gershwin-netbsd-amd64
+          path: dist
+
+      - name: Download screenshot
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-screenshot
+          path: screenshot
+
+      - uses: ./.github/actions/publish-continuous
+        with:
+          tag: netbsd-dev
+          title: NetBSD (dev)
+          assets-dir: dist
+          screenshot: screenshot/gershwin-on-netbsd.png
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  cleanup:
+    name: purge run ISO artifact
+    needs: [build, test, publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this run's ISO/screenshot artifacts (job-handoff only; ISO is on the release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name != "boot-artifacts") | .id' \
+          | while read -r id; do
+              gh api -X DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id" \
+                && echo "deleted artifact $id"
+            done
