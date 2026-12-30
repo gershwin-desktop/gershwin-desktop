@@ -9,6 +9,7 @@
 #     plus the errata patches (syspatch) that the build host has installed
 #   - binary packages installed with pkg_add; the list is gershwin-developer's
 #     Library/OSSupport/openbsd.txt
+#   - the firmware packages of OpenBSD, installed with fw_update
 #   - a prebuilt Gershwin /System tree (system.tgz from the gershwin-developer
 #     OpenBSD CI job) when GERSHWIN_SYSTEM_TGZ names one; only without it is
 #     Gershwin compiled from source inside the image
@@ -20,7 +21,11 @@
 # are mounted through FUSE by squashfuse, which is compiled here as a static
 # program for /sbin. /etc/rc sources /etc/rc.live early, which mounts the two
 # images and copies /dev, /etc, /var, /root, /home and /Local into memory
-# file systems (see resources/rc.live).
+# file systems (see resources/rc.live). /etc/firmware is not copied: it is on
+# the medium a second time as /firmware (the same data, stored once), and the
+# copy of /etc has a symbolic link to it. It cannot be in a compressed image,
+# since the boot loader (CPU microcode) and the kernel (graphics, Wi-Fi) read it
+# before anything but the medium is mounted.
 #
 # The image boots from a CD and, written as it is to a USB stick, from there
 # too, each with BIOS and UEFI (see resources/usbboot.pl). It never uses swap,
@@ -78,6 +83,15 @@ SETS="base xbase xshare xfont xserv man"
 # system does not need (build tools), as an extended regular expression
 BUILD_ONLY_PKGS="gmake|cmake|git|autoconf|automake|libtool|wget|libXrandr"
 OSSUPPORT_URL="https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${GERSHWIN_REF}/Library/OSSupport/openbsd.txt"
+
+# Firmware that OpenBSD may not include in its release sets, for the hardware
+# of desktop and notebook PCs: every package that the release's kernel for this
+# architecture has a driver for, except those for servers and virtual machines
+# (amdsev, ice, vmm). In this order: CPU microcode, graphics, cameras, Wi-Fi.
+FIRMWARE="amd intel
+    amdgpu inteldrm radeondrm
+    uvideo
+    acx athn bwfm bwi ipw iwi iwm iwn iwx malo mtw otus pgt qwx uath upgt wpi"
 
 # squashfuse: mounts the squashfs images in the live system
 SQUASHFUSE_VERSION=0.6.1
@@ -203,6 +217,18 @@ stage_packages() {
 	log "Installing packages: $_pkgs"
 	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' pkg_add -I $_pkgs"
 	in_root "ldconfig /usr/X11R6/lib /usr/local/lib"
+
+	# fw_update verifies the packages with the release's firmware key. It takes
+	# the release from the boot messages, which the image does not have.
+	log "Installing firmware:" $FIRMWARE
+	sysctl -n kern.version >"${ROOT}/tmp/dmesg"
+	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' fw_update -v -D /tmp/dmesg $(echo $FIRMWARE)"
+	rm -f "${ROOT}/tmp/dmesg"
+	# fw_update succeeds even when it has not found a package
+	for _fw in $FIRMWARE; do
+		ls -d "${ROOT}/var/db/pkg/${_fw}-firmware-"* >/dev/null ||
+		    { echo "Firmware for ${_fw} is not installed" >&2; exit 1; }
+	done
 }
 
 # --- gershwin: prebuilt /System, or compile ----------------------------------
@@ -244,6 +270,9 @@ stage_configure() {
 	log "Configuring the live system"
 
 	echo gershwin >"${ROOT}/etc/myname"
+	# Programs such as sudo look up the name of the machine; without this
+	# they wait for the name server
+	printf '127.0.0.1\tlocalhost gershwin\n::1\t\tlocalhost gershwin\n' >"${ROOT}/etc/hosts"
 	# fsck and mount refuse an empty fstab
 	echo "# Gershwin live system: no disk file systems" >"${ROOT}/etc/fstab"
 	rm -f "${ROOT}/etc/resolv.conf"
@@ -266,6 +295,28 @@ stage_configure() {
 }
 EOF
 	echo "permit nopass keepenv :admin" >"${ROOT}/etc/doas.conf"
+
+	# The same for sudo. The file is the one that dscli init writes on other
+	# systems; like there, sudo finds the Gershwin tools and their libraries.
+	[ -u "${ROOT}/usr/local/bin/sudo" ] ||
+	    { echo "sudo is not installed: is it in ${OSSUPPORT_URL}?" >&2; exit 1; }
+	mkdir -p "${ROOT}/etc/sudoers.d"
+	rm -f "${ROOT}/etc/sudoers.d/gershwin"
+	_path=$(in_root ". /System/Library/Makefiles/GNUstep.sh && echo \"\$PATH\"")
+	cat >"${ROOT}/etc/sudoers.d/gershwin" <<EOF
+# Gershwin live system: members of admin run everything without a password
+Defaults secure_path="${_path}"
+Defaults env_keep += "LD_LIBRARY_PATH GNUSTEP_MAKEFILES GNUSTEP_USER_ROOT GNUSTEP_LOCAL_ROOT GNUSTEP_NETWORK_ROOT GNUSTEP_SYSTEM_ROOT LIBRARY_COMBO GNUSTEP_HOST GNUSTEP_HOST_CPU GNUSTEP_HOST_OS GNUSTEP_HOST_VENDOR"
+%admin ALL = (ALL) NOPASSWD: SETENV: ALL
+EOF
+	chown root:wheel "${ROOT}/etc/sudoers.d/gershwin"
+	chmod 440 "${ROOT}/etc/sudoers.d/gershwin"
+	# The package's own sudoers does not read that directory
+	grep -q '^[@#]includedir /etc/sudoers.d' "${ROOT}/etc/sudoers" ||
+	    echo "@includedir /etc/sudoers.d" >>"${ROOT}/etc/sudoers"
+	in_root "visudo -c"
+	in_root "su -l admin -c 'sudo -n id -u'" | grep -qx 0 ||
+	    { echo "sudo does not work for admin" >&2; exit 1; }
 
 	# LoginWindow authenticates through PAM service "login"; OpenBSD itself
 	# does not use PAM, so this policy concerns LoginWindow only.
@@ -298,14 +349,24 @@ EOF
 library_aslr=NO
 pkg_scripts="messagebus avahi_daemon cupsd gdomap loginwindow"
 EOF
+	# The audio drivers start at half of their (logarithmic) range, which is
+	# barely audible on many notebooks
+	cat >"${ROOT}/etc/rc.local" <<'EOF'
+# Gershwin live system: sound on, at a volume one can hear
+sndioctl -q output.mute=0 >/dev/null 2>&1
+sndioctl -q output.level=0.75 >/dev/null 2>&1
+EOF
 	grep -q allowaperture "${ROOT}/etc/sysctl.conf" 2>/dev/null ||
 	    cat >>"${ROOT}/etc/sysctl.conf" <<'EOF'
 # X on machines without a DRM driver (vesa)
 machdep.allowaperture=2
 EOF
+	# A short boot> prompt: any key stops the timeout, then "boot -s" starts
+	# in single user mode. The boot loader only counts full clock seconds, so
+	# 2 means one to two seconds; 1 could be over before a key is pressed.
 	cat >"${ROOT}/etc/boot.conf" <<'EOF'
 set image /bsd
-set timeout 3
+set timeout 2
 EOF
 
 	# The live hook. /etc/rc unmounts everything but the root and then mounts
@@ -392,6 +453,13 @@ stage_iso() {
 	# holding the EFI boot loaders, as on the OpenBSD install media
 	install -m 644 "${DIST}/cdbr" "${ROOT}/cdbr"
 	install -m 644 "${DIST}/cdboot" "${ROOT}/cdboot"
+	install -m 644 "${DIST}/BOOTX64.EFI" "${WORKDIR}/bootx64.efi"
+	install -m 644 "${DIST}/BOOTIA32.EFI" "${WORKDIR}/bootia32.efi"
+	# Without their progress messages
+	perl "${RES}/bootquiet.pl" cdbr "${ROOT}/cdbr"
+	perl "${RES}/bootquiet.pl" cdboot "${ROOT}/cdboot"
+	perl "${RES}/bootquiet.pl" efi64 "${WORKDIR}/bootx64.efi"
+	perl "${RES}/bootquiet.pl" efi32 "${WORKDIR}/bootia32.efi"
 	log "Creating the EFI boot image"
 	_efi="${WORKDIR}/eficdboot"
 	_mnt="${WORKDIR}/efimnt"
@@ -402,24 +470,26 @@ stage_iso() {
 	mkdir -p "$_mnt"
 	mount -t msdos "/dev/${_vnd}c" "$_mnt"
 	mkdir -p "${_mnt}/efi/boot"
-	cp "${DIST}/BOOTX64.EFI" "${_mnt}/efi/boot/bootx64.efi"
-	cp "${DIST}/BOOTIA32.EFI" "${_mnt}/efi/boot/bootia32.efi"
+	cp "${WORKDIR}/bootx64.efi" "${_mnt}/efi/boot/bootx64.efi"
+	cp "${WORKDIR}/bootia32.efi" "${_mnt}/efi/boot/bootia32.efi"
 	umount "$_mnt"
 	vnconfig -u "$_vnd"
 	install -m 644 "$_efi" "${ROOT}/eficdboot"
 
 	# The boot loaders read plain ISO 9660 names, not Rock Ridge: -l -d -N
-	# keep /etc/boot.conf from being stored as BOOT.CON;1
+	# keep /etc/boot.conf from being stored as BOOT.CON;1, and
+	# -relaxed-filenames keeps the "-" in the names of Intel's microcode files
 	mkdir -p "$OUTDIR"
 	rm -f "${OUTDIR}"/*.iso
 	ISO="${OUTDIR}/gershwin-on-openbsd-${CHANNEL:+${CHANNEL}-}$(date -u +%Y%m%d%H%M%S)-${ARCH_STR}.iso"
 	log "Writing $ISO"
 	xorriso -as mkisofs -quiet \
-	    -R -l -d -N -V GERSHWIN -A "Gershwin on OpenBSD ${REL}" \
+	    -R -l -d -N -relaxed-filenames -V GERSHWIN -A "Gershwin on OpenBSD ${REL}" \
 	    -b cdbr -no-emul-boot -c boot.catalog \
 	    -eltorito-alt-boot -e eficdboot -no-emul-boot \
 	    -graft-points -m "${ROOT}/usr" -m "${ROOT}/System" \
 	    -o "$ISO" "$ROOT" \
+	    "firmware=${ROOT}/etc/firmware" \
 	    "usr=${_img}/empty" "System=${_img}/empty" \
 	    "usr.sqfs=${_img}/usr.sqfs" "System.sqfs=${_img}/System.sqfs"
 

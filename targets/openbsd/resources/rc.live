@@ -29,16 +29,19 @@ if ! mount | grep -q ' on /tmp type mfs'; then
 	mount_mfs -s 512m swap /tmp
 	chmod 1777 /tmp
 
-	# mfs_copy size dir: replace dir by a writable copy of itself
+	# mfs_copy size dir [name]: replace dir by a writable copy of itself,
+	# without the entry called name (tar leaves out what -s renames to "")
 	mfs_copy() {
-		tar -cf "/tmp/.live.tar" -C "$2" . &&
+		tar -cf /tmp/.live.tar ${3:+-s ",^\./$3.*,,"} -C "$2" . &&
 		    mount_mfs -s "$1" swap "$2" &&
 		    tar -xpf "/tmp/.live.tar" -C "$2"
 		rm -f "/tmp/.live.tar"
 	}
 
 	mfs_copy 8m /dev
-	mfs_copy 64m /etc
+	mfs_copy 64m /etc firmware
+	# About 200 MB, and only ever read; see build.sh
+	ln -s /firmware /etc/firmware
 	mfs_copy 768m /var
 	mfs_copy 128m /root
 	mfs_copy 128m /home

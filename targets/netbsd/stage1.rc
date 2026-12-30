@@ -29,6 +29,9 @@ fail() {
 	reboot
 }
 
+# Single user mode ran this already, see stage1.profile.
+[ "$(sysctl -n init.root)" = /ro ] && exit 0
+
 mount -u -o rw /dev/md0a / || mount -u -w /
 
 # The medium can take a moment to attach (USB), so retry for a while. A CD
