@@ -391,6 +391,9 @@ build_root_image() {
 #   efiboot-iso-on-usb.patch  some EFI firmware starts a USB stick from the El
 #                             Torito boot image, as if it were a CD; the
 #                             released loader then finds no kernel
+#   efiboot-native-resolution.patch
+#                             start in the screen's own resolution instead of
+#                             1024x768 (what X gets without a DRM driver)
 #   boot-quiet.patch          show the menu only when a key is pressed within
 #                             the timeout, and no countdown or memory ranges
 build_boot_loaders() {
