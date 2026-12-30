@@ -42,6 +42,9 @@ GERSHWIN_SYSTEM="${GERSHWIN_SYSTEM:-}"
 # The boot splash, a kernel module for exactly this NetBSD release, built by
 # bootsplash/build.sh. Without it the ISO boots with text.
 BOOTSPLASH_KMOD="${BOOTSPLASH_KMOD:-$(cd "$(dirname "$0")" && pwd)/bootsplash/bootsplash.kmod}"
+# A kernel module against a hang when X starts in BIOS mode, built by
+# mtrrsync/build.sh. The ISO works without it, but not reliably in BIOS mode.
+MTRRSYNC_KMOD="${MTRRSYNC_KMOD:-$(cd "$(dirname "$0")" && pwd)/mtrrsync/mtrrsync.kmod}"
 # Packages of gershwin-developer's Library/OSSupport/netbsd.txt that only a
 # build of Gershwin needs (an extended regular expression, whole names).
 BUILD_ONLY_PACKAGES='gmake|cmake|git-base|autoconf|automake|libtool-base|pkgconf|clang|lld|wget'
@@ -256,6 +259,16 @@ EOF
 /usr/pkg/lib
 /usr/X11R7/lib
 EOF
+
+    # rc.d/modules loads what modules.conf names, long before X starts.
+    if [ -s "${MTRRSYNC_KMOD}" ]; then
+        moddir="${ROOT}/stand/${NETBSD_ARCH}/${NETBSD_RELEASE}/modules/mtrrsync"
+        mkdir -p "${moddir}"
+        install -m 444 "${MTRRSYNC_KMOD}" "${moddir}/mtrrsync.kmod"
+        echo mtrrsync >> "${ROOT}/etc/modules.conf"
+    else
+        log "No mtrrsync: ${MTRRSYNC_KMOD} does not exist"
+    fi
 
     # wsdisplay hands the console to X on a virtual screen of its own.
     sed -i.orig -e 's/^#screen\([ 	]*[1-4][ 	]\)/screen\1/' "${ROOT}/etc/wscons.conf"
