@@ -1,0 +1,26 @@
+#!/bin/sh
+#
+# PROVIDE: gdomap
+# REQUIRE: NETWORKING
+# BEFORE:  loginwindow
+#
+# GNUstep's name server for Distributed Objects. The desktop's applications
+# find each other through it.
+
+$_rc_subr_loaded . /etc/rc.subr
+
+name="gdomap"
+rcvar=$name
+command="/System/Library/Tools/gdomap"
+command_args="-p -j /tmp"
+pidfile="/var/run/${name}.pid"
+start_precmd="gdomap_prestart"
+
+gdomap_prestart()
+{
+	LD_LIBRARY_PATH=/System/Library/Libraries
+	export LD_LIBRARY_PATH
+}
+
+load_rc_config $name
+run_rc_command "$1"
