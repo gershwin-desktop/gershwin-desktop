@@ -18,6 +18,11 @@
 #   /boot, /boot.cfg, /netbsd    NetBSD's boot loader (BIOS and UEFI) + GENERIC
 #   /stage1.fs                   small memory disk root: /rescue + stage1.rc
 #   /gershwin.img                the live system: vndcompress(1)ed FFS image
+#
+# The same file written to a USB stick boots too. Firmware does not look for a
+# CD's boot records there, so make_usb_bootable adds a GPT with two partitions:
+#   1  the EFI boot image the ISO already contains
+#   2  behind the ISO, a small FFS with a second copy of the boot files
 
 set -e -u
 
@@ -206,6 +211,8 @@ procfs		/proc		procfs	rw,linux
 tmpfs		/var/shm	tmpfs	rw,-m1777,-sram%25
 EOF
 
+    # No swap: fstab above lists none, and NetBSD does not pick up swap
+    # partitions of internal disks by itself. no_swap=YES says it is on purpose.
     cat >> "${ROOT}/etc/rc.conf" <<'EOF'
 
 # Gershwin live system
@@ -308,7 +315,9 @@ build_stage1() {
     cp "${ROOT}/dev/MAKEDEV" "${STAGE1}/dev/MAKEDEV"
     ( cd "${STAGE1}/dev" && sh ./MAKEDEV all )
     install -m 555 "${HERE}/stage1.rc" "${STAGE1}/etc/rc"
-    makefs -t ffs -o version=1 -f 10% -b 10% "${CD_ROOT}/stage1.fs" "${STAGE1}"
+    makefs -t ffs -o version=1 -f 10% -b 10% "${WORKDIR}/stage1.ffs" "${STAGE1}"
+    # The boot loader unpacks it.
+    gzip -9 -c "${WORKDIR}/stage1.ffs" > "${CD_ROOT}/stage1.fs"
 }
 
 build_root_image() {
@@ -318,6 +327,53 @@ build_root_image() {
     vndcompress -c "${WORKDIR}/root.ffs" "${CD_ROOT}/gershwin.img"
     rm -f "${WORKDIR}/root.ffs"
     ls -lh "${CD_ROOT}/gershwin.img"
+}
+
+# Print the little-endian 32 bit number at byte $2 of file $1.
+le32_at() {
+    dd if="$1" bs=1 skip="$2" count=4 2>/dev/null | hexdump -e '1/4 "%u"'
+}
+
+# Make the ISO $1 bootable from a USB stick, in BIOS and in EFI, without
+# changing how it boots as a CD: the GPT lives in the system area that
+# ISO 9660 leaves unused, everything else goes behind the ISO.
+make_usb_bootable() {
+    log "Making the ISO bootable from USB..."
+    iso="$1"
+    mdec="${ROOT}/usr/mdec"
+
+    # Where makefs put efiboot.img: the second entry of the El Torito boot
+    # catalog, which the boot record in (2048 byte) sector 17 points to.
+    catalog=$(le32_at "${iso}" $((17 * 2048 + 71)))
+    efi_start=$(($(le32_at "${iso}" $((catalog * 2048 + 96 + 8))) * 4))
+    efi_size=$(($(stat -f %z "${WORKDIR}/efiboot.img") / 512))
+    dd if="${iso}" bs=512 skip="${efi_start}" count="${efi_size}" 2>/dev/null |
+        cmp - "${WORKDIR}/efiboot.img" || error "efiboot.img is not where the boot catalog says"
+
+    # The partition both boot loaders take boot.cfg and the kernel from.
+    rm -rf "${WORKDIR}/usbboot"
+    mkdir -p "${WORKDIR}/usbboot"
+    for file in boot boot.cfg netbsd stage1.fs; do
+        cp "${CD_ROOT}/${file}" "${WORKDIR}/usbboot/${file}"
+    done
+    makefs -t ffs -o version=1 -b 5% -f 10 "${WORKDIR}/usbboot.ffs" "${WORKDIR}/usbboot"
+    installboot -v -m "${NETBSD_ARCH}" "${WORKDIR}/usbboot.ffs" "${mdec}/bootxx_ffsv1"
+
+    # Both ends on a 1 MB boundary; the last MB holds the backup GPT.
+    mb=1048576
+    boot_mb=$((($(stat -f %z "${iso}") + mb - 1) / mb))
+    boot_size_mb=$((($(stat -f %z "${WORKDIR}/usbboot.ffs") + mb - 1) / mb))
+    dd if="${WORKDIR}/usbboot.ffs" of="${iso}" bs="${mb}" seek="${boot_mb}" conv=notrunc 2>/dev/null
+    dd if=/dev/zero of="${iso}" bs="${mb}" seek=$((boot_mb + boot_size_mb)) count=1 conv=notrunc 2>/dev/null
+
+    gpt create "${iso}"
+    gpt add -i 1 -b "${efi_start}" -s "${efi_size}" -t efi -l EFIBOOT "${iso}"
+    gpt add -i 2 -b $((boot_mb * 2048)) -s $((boot_size_mb * 2048)) -t ffs -l GERSHWINBOOT "${iso}"
+    # bootme is what NetBSD's boot loaders look for. The active flag on the
+    # protective MBR partition is for BIOSes that skip disks without one.
+    gpt set -a bootme -i 2 "${iso}"
+    gpt biosboot -A -c "${mdec}/gptmbr.bin" -i 2 "${iso}"
+    gpt show "${iso}"
 }
 
 generate_iso() {
@@ -346,6 +402,7 @@ generate_iso() {
         -o 'bootimage=efi;efiboot.img,no-emul-boot,platformid=efi' \
         -o rockridge -o label=GERSHWIN \
         "${ISO_PATH}" "${CD_ROOT}" )
+    make_usb_bootable "${ISO_PATH}"
     log "ISO created at: ${ISO_PATH}"
     ls -lh "${ISO_PATH}"
 }
