@@ -135,6 +135,11 @@ gate_fail() {   # $1 = short label (goes on the screenshot), $2 = detail (log on
     [ "$SOFT" = "true" ] || finish   # hard mode: stop at the first failure
 }
 
+search_open() {   # Menu's search box is still up: its field holds what was typed,
+    # in lower case on a line of its own. The result row below it reads
+    # "About This Computer" as well, so that title alone is not the window.
+    printf '%s\n' "$1" | grep -qE '^[^[:alpha:]]*about this[^[:alpha:]]*$'
+}
 wait_about() {   # poll for the About window AND the menu bar in the SAME frame;
     # sets about, menu and LAST. $1 = prefix of the frame files.
     END=$(( $(date +%s) + ABOUT_DEADLINE )); i=0
@@ -142,7 +147,7 @@ wait_about() {   # poll for the About window AND the menu bar in the SAME frame;
         i=$((i + 1)); f="tests/$1-$(printf '%03d' "$i").ppm"; dump "$f"
         [ -s "$f" ] || { sleep 2; continue; }
         LAST="$f"; text=$(ocr "$f"); about=0; menu=0
-        has 'About[[:space:]]*This[[:space:]]*Computer' "$text" && about=1
+        has 'About[[:space:]]*This[[:space:]]*Computer' "$text" && ! search_open "$text" && about=1
         if has 'Workspace' "$text"; then menu=1
         elif [ "$about" -eq 1 ] && has '[0-9]{1,2}[:.][0-9]{2}' "$(ocr_bar "$f")"; then menu=1; fi
         echo "[desktop-test]   frame $i: About=$about Menu bar=$menu"
@@ -304,7 +309,19 @@ if [ -n "$MOD" ]; then
         key esc
         mon "sendkey ${MOD}-spc"; sleep 1.5
         type_str "about this"; sleep 1.5
-        key ret
+        # Enter only once the result row is listed (the first search of a
+        # session takes a moment), and again while the box stays up.
+        n=0
+        while [ "$n" -lt 8 ]; do
+            n=$((n + 1)); f="tests/search-$(printf '%03d' "$n").ppm"; dump "$f"
+            text=$(ocr "$f")
+            search_open "$text" || break
+            if has 'About[[:space:]]*This[[:space:]]*Computer' "$text"; then
+                echo "[desktop-test]   search lists About This Computer — Enter"
+                key ret
+            fi
+            sleep 2
+        done
         park
         wait_about about-search
     fi
