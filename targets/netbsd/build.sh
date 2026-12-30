@@ -238,6 +238,7 @@ dbus=YES
 avahidaemon=YES
 gdomap=YES
 loginwindow=YES
+gershwinbluetooth=YES
 sshd=NO
 postfix=NO
 cron=NO
@@ -276,8 +277,10 @@ configure_gershwin() {
         cp "${ROOT}/usr/pkg/share/examples/rc.d/${script}" "${ROOT}/etc/rc.d/${script}"
         chmod 555 "${ROOT}/etc/rc.d/${script}"
     done
-    cp "${HERE}/overlays/etc/rc.d/gdomap" "${HERE}/overlays/etc/rc.d/loginwindow" "${ROOT}/etc/rc.d/"
-    chmod 555 "${ROOT}/etc/rc.d/gdomap" "${ROOT}/etc/rc.d/loginwindow"
+    for script in gdomap loginwindow gershwinbluetooth; do
+        cp "${HERE}/overlays/etc/rc.d/${script}" "${ROOT}/etc/rc.d/${script}"
+        chmod 555 "${ROOT}/etc/rc.d/${script}"
+    done
 
     # LoginWindow looks for the X server where FreeBSD and Linux have it.
     mkdir -p "${ROOT}/usr/local/bin"
