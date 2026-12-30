@@ -1,0 +1,64 @@
+--- a/sys/arch/i386/stand/efiboot/eficons.c
++++ b/sys/arch/i386/stand/efiboot/eficons.c
+@@ -440,6 +440,45 @@
+ 	*pos = p;
+ }
+ 
++/*
++ * Find the mode with the screen's preferred resolution, which is the first
++ * detailed timing of its EDID.  Without a usable EDID, stay in the current
++ * mode unless that is smaller than the default one.
++ */
++static INT32
++efi_native_gop_mode(void)
++{
++	EFI_EDID_ACTIVE_PROTOCOL *edid = NULL;
++	EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
++	const UINT8 *dtd;
++	EFI_STATUS status;
++	char mode[32];
++	u_int width, height;
++	INT32 modenum;
++
++	status = LibLocateProtocol(&EdidActiveProtocol, (void **)&edid);
++	if (!EFI_ERROR(status) && edid != NULL && edid->Edid != NULL &&
++	    edid->SizeOfEdid >= 128) {
++		dtd = edid->Edid + 54;
++		width = dtd[2] | (dtd[4] & 0xf0) << 4;
++		height = dtd[5] | (dtd[7] & 0xf0) << 4;
++		/* A pixel clock of 0 means that this is not a timing. */
++		if ((dtd[0] | dtd[1]) != 0 && width >= 1024 && height >= 768) {
++			snprintf(mode, sizeof(mode), "%ux%u", width, height);
++			modenum = efi_find_gop_mode(mode);
++			if (modenum != -1)
++				return modenum;
++		}
++	}
++
++	info = efi_gop->Mode->Info;
++	if (info != NULL && getdepth(info) != 0 &&
++	    info->HorizontalResolution >= 1024 &&
++	    info->VerticalResolution >= 768)
++		return efi_gop->Mode->Mode;
++	return -1;
++}
++
+ static void
+ bi_framebuffer(void)
+ {
+@@ -455,8 +494,13 @@
+ 	if (efi_gop_mode >= 0) {
+ 		bestmode = efi_gop_mode;
+ 	} else {
+-		/* If a mode has not been selected, choose a default */
+-		bestmode = efi_find_gop_mode(DEFAULT_GOP_MODE);
++		/*
++		 * If a mode has not been selected, use the resolution of the
++		 * screen, or else whatever mode the firmware has set up.
++		 */
++		bestmode = efi_native_gop_mode();
++		if (bestmode == -1)
++			bestmode = efi_find_gop_mode(DEFAULT_GOP_MODE);
+ 		if (bestmode == -1)
+ 			bestmode = FALLBACK_GOP_MODE;
+ 	}

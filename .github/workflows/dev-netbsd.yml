@@ -70,6 +70,8 @@ jobs:
             tar -xz -C "$RUNNER_TEMP/syssrc" usr/src/sys usr/src/common
           sh targets/netbsd/bootsplash/build.sh "$RUNNER_TEMP/syssrc/usr/src" "$RUNNER_TEMP/bootsplash"
           cp "$RUNNER_TEMP/bootsplash/bootsplash.kmod" targets/netbsd/bootsplash/
+          sh targets/netbsd/i915guard/build.sh "$RUNNER_TEMP/syssrc/usr/src" "$RUNNER_TEMP/i915guard"
+          cp "$RUNNER_TEMP/i915guard/i915guard.kmod" targets/netbsd/i915guard/
           sh targets/netbsd/mtrrsync/build.sh "$RUNNER_TEMP/syssrc/usr/src" "$RUNNER_TEMP/mtrrsync"
           cp "$RUNNER_TEMP/mtrrsync/mtrrsync.kmod" targets/netbsd/mtrrsync/
 
