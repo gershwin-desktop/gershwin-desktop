@@ -11,10 +11,6 @@ name: dev-netbsd
 
 on:
   workflow_dispatch:
-  # TEMPORARY, for one run whose ISO and screenshot are kept; removed again
-  # in the next commit.
-  pull_request:
-    paths: ['.github/workflows/dev-netbsd.yml']
 
 permissions:
   contents: write
@@ -157,7 +153,7 @@ jobs:
   cleanup:
     name: purge run ISO artifact
     needs: [build, test, publish]
-    if: ${{ always() && github.event_name != 'pull_request' }}
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
