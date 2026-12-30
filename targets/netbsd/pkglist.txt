@@ -1,5 +1,0 @@
-# pkgsrc binary packages the live system needs at run time on top of the
-# libraries Gershwin links. Those are not listed here: build.sh takes them
-# from gershwin-developer's Library/OSSupport/netbsd.txt.
-# One package per line.
-sudo
