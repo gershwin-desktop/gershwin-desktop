@@ -1,19 +1,29 @@
 #!/bin/sh
 # desktop-test.sh — the interactive desktop gate, driven entirely from OUTSIDE
-# the guest over the QEMU monitor (screendump + sendkey; no mouse, nothing
+# the guest over the QEMU monitor (screendump + sendkey, the mouse only to dismiss a crash panel; nothing
 # installed in-guest). Each numbered step is a gate. In HARD mode (rc) the first
 # failure exits non-zero and blocks the publish. In SOFT mode (dev, GATE_SOFT=true)
 # failures are recorded to screenshot/gate-failures.txt (the publish step lists
 # them as red text under the screenshot in the release body) and the job still
 # succeeds so the dev ISO ships (we investigate from the release).
 #
-#   1. desktop rendered  — OCR must find BOTH "System Disk" and "Workspace"
-#   2. discover Command  — probe sendkey modifiers until Cmd+R opens the Run…
-#                          dialog ("Type the command to execute:")
+#   1. desktop rendered  — OCR must find BOTH "System Disk" and the menu bar of
+#                          the application in front: "Workspace", or "Setup
+#                          Assistant" where it opens at the first login
+#   2. discover Command  — probe sendkey modifiers. With Setup Assistant in
+#                          front, Cmd+Q must bring up its "Are you sure you want
+#                          to quit" question, which is then confirmed; otherwise
+#                          Cmd+Shift+R must open the Run… dialog ("Type the
+#                          command to execute:")
 #   3. close everything  — Cmd+W a few times
-#   4. open About        — Cmd+R, type "uitest aboutcomputer", Enter
-#   5. About is up       — OCR must find "About This Computer" AND "Workspace"
-#                          (the menu bar must still be present at capture time)
+#   4. open About        — Cmd+Shift+R, type "uitest aboutcomputer", Enter. Where
+#                          that opens nothing (Menu owns About This Computer and
+#                          uitest has no such command): Cmd+Space, type "about
+#                          this", Enter, which picks it in Menu's search
+#   5. About is up       — OCR must find "About This Computer" AND the menu bar
+#                          (it must still be present at capture time): "Workspace",
+#                          or the clock at its right end while Menu's own About
+#                          window is in front and the bar shows no menus
 #   6. capture           — screendump THIS frame -> screenshot/gershwin-on-<flavor>.png,
 #                          the ONLY published screenshot (About This Computer + desktop)
 #
@@ -38,6 +48,7 @@ park() {   # shove the (relative PS/2) pointer hard into the bottom-right corner
     # it doesn't sit over the centred About window in the published screenshot.
     mon "mouse_move 20000 20000"; sleep 0.4;
 }
+click() { mon "mouse_button 1"; sleep 0.2; mon "mouse_button 0"; sleep 0.2; }   # where the pointer is
 dump() { mon "screendump $1"; sleep 0.6; }
 ocr()  {   # OCR the whole frame (reads the menu bar: "Workspace", etc.)
     command -v tesseract >/dev/null 2>&1 || return 1
@@ -56,6 +67,15 @@ ocr_corner() {   # OCR just the top-right corner where the "System Disk" volume
     magick "$1" -gravity NorthEast -crop 42%x14%+0+28 +repage -colorspace Gray -resize 400% "$1.ne.png" 2>/dev/null \
       || convert "$1" -gravity NorthEast -crop 42%x14%+0+28 +repage -colorspace Gray -resize 400% "$1.ne.png" 2>/dev/null || return 1
     tesseract "$1.ne.png" - --psm 6 2>/dev/null | tr -d '\r'
+}
+ocr_bar() {   # OCR the right end of the menu bar: the status items and the clock.
+    # They are there whichever application is in front, also while Menu's own
+    # About This Computer window is and the bar shows no menus at all. A fixed
+    # width, because the status items do not grow with the screen.
+    command -v tesseract >/dev/null 2>&1 || return 1
+    magick "$1" -gravity NorthEast -crop 380x24+0+0 +repage -colorspace Gray -resize 400% "$1.bar.png" 2>/dev/null \
+      || convert "$1" -gravity NorthEast -crop 380x24+0+0 +repage -colorspace Gray -resize 400% "$1.bar.png" 2>/dev/null || return 1
+    tesseract "$1.bar.png" - --psm 7 2>/dev/null | tr -d '\r'
 }
 has() { printf '%s' "$2" | grep -qiE "$1"; }             # has REGEX TEXT
 type_str() {
@@ -115,11 +135,32 @@ gate_fail() {   # $1 = short label (goes on the screenshot), $2 = detail (log on
     [ "$SOFT" = "true" ] || finish   # hard mode: stop at the first failure
 }
 
+search_open() {   # Menu's search box is still up: its field holds what was typed,
+    # in lower case on a line of its own. The result row below it reads
+    # "About This Computer" as well, so that title alone is not the window.
+    printf '%s\n' "$1" | grep -qE '^[^[:alpha:]]*about this[^[:alpha:]]*$'
+}
+wait_about() {   # poll for the About window AND the menu bar in the SAME frame;
+    # sets about, menu and LAST. $1 = prefix of the frame files.
+    END=$(( $(date +%s) + ABOUT_DEADLINE )); i=0
+    while [ "$(date +%s)" -lt "$END" ]; do
+        i=$((i + 1)); f="tests/$1-$(printf '%03d' "$i").ppm"; dump "$f"
+        [ -s "$f" ] || { sleep 2; continue; }
+        LAST="$f"; text=$(ocr "$f"); about=0; menu=0
+        has 'About[[:space:]]*This[[:space:]]*Computer' "$text" && ! search_open "$text" && about=1
+        if has 'Workspace' "$text"; then menu=1
+        elif [ "$about" -eq 1 ] && has '[0-9]{1,2}[:.][0-9]{2}' "$(ocr_bar "$f")"; then menu=1; fi
+        echo "[desktop-test]   frame $i: About=$about Menu bar=$menu"
+        { [ "$about" -eq 1 ] && [ "$menu" -eq 1 ]; } && break
+        sleep 2
+    done
+}
+
 mkdir -p tests screenshot
 
-# --- 1. desktop rendered: "System Disk" AND "Workspace" -----------------------
-echo "[desktop-test] 1/5 waiting for the desktop — 'System Disk' AND 'Workspace' (<= ${DESKTOP_DEADLINE}s)"
-END=$(( $(date +%s) + DESKTOP_DEADLINE )); i=0; up=0; text=""; corner=""; f=""
+# --- 1. desktop rendered: "System Disk" AND the menu bar ----------------------
+echo "[desktop-test] 1/5 waiting for the desktop — 'System Disk' AND 'Workspace' or 'Setup Assistant' (<= ${DESKTOP_DEADLINE}s)"
+END=$(( $(date +%s) + DESKTOP_DEADLINE )); i=0; up=0; sa=0; text=""; corner=""; f=""
 while [ "$(date +%s)" -lt "$END" ]; do
     i=$((i + 1)); f="tests/desk-$(printf '%03d' "$i").ppm"; dump "$f"
     [ -s "$f" ] || { sleep 3; continue; }
@@ -127,8 +168,13 @@ while [ "$(date +%s)" -lt "$END" ]; do
     # "Workspace" is menu-bar text -> full-frame OCR; "System Disk" is the small
     # top-right icon label -> corner OCR (full frame can't read it).
     { has 'System[[:space:]]*Disk' "$corner" || has 'System[[:space:]]*Disk' "$text"; } && d=1
-    has 'Workspace' "$text" && w=1
-    echo "[desktop-test]   frame $i: System Disk=$d Workspace=$w"
+    # The Command glyph left of the application's name can swallow its first
+    # letters ("kspace File Edit View"): the menu that follows settles it.
+    has 'Workspace|kspace[[:space:]]+File[[:space:]]+Edit' "$text" && w=1
+    # Setup Assistant opens in front at the first login and the menu bar then
+    # shows its menus, not Workspace's: the desktop is up all the same.
+    sa=0; [ "$w" -eq 0 ] && has 'Setup[[:space:]]*Assistant' "$text" && { sa=1; w=1; }
+    echo "[desktop-test]   frame $i: System Disk=$d Workspace=$w Setup Assistant=$sa"
     { [ "$d" -eq 1 ] && [ "$w" -eq 1 ]; } && { up=1; break; }
     # If the greeter's own controls are still on screen, the first login attempt
     # didn't take — re-submit admin. Guarded on greeter text so it NEVER fires on
@@ -151,11 +197,68 @@ else
     echo "[desktop-test] 1/5 PASS: desktop is up"
 fi
 
-# --- 2. discover the Command modifier via the Run… dialog ---------------------
+# --- 1b. an application that crashed at login ----------------------------------
+# GNUstep's "Critical Error in <application>" panel has one button, Abort, which
+# is its default: Enter dismisses it and the rest of the desktop can still be
+# checked and photographed. The crash itself is a failure of the image, recorded
+# with the application's name (Setup Assistant, seen on NetBSD under KVM).
+if has 'Critical[[:space:]]*Error[[:space:]]*in' "$text"; then
+    crashed=$(printf '%s' "$text" | tr '\n' ' ' | sed -n 's/.*Critical[[:space:]]*Error[[:space:]]*in[[:space:]]*\([[:alnum:]]*\).*/\1/p')
+    printf '%s\n' "$text" | sed 's/^/[ocr] /'
+    gate_fail "${crashed:-an application} crashed at login" "a 'Critical Error in ${crashed:-?}' panel is up"
+    # The panel belongs to an application that never became the active one,
+    # so nothing has the keyboard: the menu bar shows no menus. The pointer
+    # still rests where it started, in the middle of the screen and so on the
+    # centred panel, off its button: a click there gives the panel the
+    # keyboard, Enter aborts, and a second click, now on the desktop, makes
+    # Workspace the active application for the steps that follow.
+    click; sleep 1
+    key ret; sleep 3
+    click; sleep 2
+    sa=0
+fi
+
+# --- 2. discover the Command modifier -----------------------------------------
+MOD=""; RUN_KEYS=""
+# With Setup Assistant in front the Run… chord would go to it, so probe with
+# Cmd+Q instead: the right modifier brings up "Are you sure you want to quit
+# Setup Assistant?", whose default button (Enter) quits it and leaves Workspace
+# in front. A wrong one types a letter into a page with no text field.
+if [ "$sa" -eq 1 ]; then
+    echo "[desktop-test] 2/5 probing Command modifier (Cmd+Q must ask to quit Setup Assistant)"
+    # Setup Assistant is on screen before it takes the keyboard: on a fast (KVM)
+    # VM the first round can come too early and no candidate does anything, so
+    # go through the candidates up to three times, a few seconds apart.
+    round=0
+    while [ -z "$MOD" ] && [ "$round" -lt 3 ]; do
+    round=$((round + 1)); sleep 5
+    for cand in $MODS; do
+        mon "sendkey ${cand}-q"
+        # The question can take a few seconds to be drawn on a slow (TCG) VM;
+        # seen late it would be credited to the next candidate.
+        n=0; asked=0
+        while [ "$n" -lt 4 ] && [ "$asked" -eq 0 ]; do
+            sleep 1.5; n=$((n + 1)); f="tests/quit-${cand}-${n}.ppm"; dump "$f"
+            has 'want[[:space:]]*to[[:space:]]*quit|quit[[:space:]]*Setup' "$(ocr "$f")" && asked=1
+        done
+        if [ "$asked" -eq 1 ]; then
+            MOD="$cand"; RUN_KEYS="${cand}-shift-r"
+            echo "[desktop-test]   Command modifier = '$cand' — quitting Setup Assistant"
+            key ret
+            n=0; while [ "$n" -lt 10 ]; do
+                sleep 2; n=$((n + 1)); f="tests/quit-done-$(printf '%02d' "$n").ppm"; dump "$f"
+                [ -s "$f" ] || continue
+                LAST="$f"; has 'Workspace' "$(ocr "$f")" && break
+            done
+            break
+        fi
+        echo "[desktop-test]   '${cand}-q' did not ask to quit Setup Assistant (round $round)"
+    done
+    done
+else
+echo "[desktop-test] 2/5 probing Command modifier (Cmd+Shift+R must open the Run… dialog)"
 # Run… uses NSCommandKeyMask|NSShiftKeyMask + "R" (confirmed in Workspace.m), so
 # the chord is Cmd+SHIFT+R. Probe each candidate Command modifier WITH shift.
-echo "[desktop-test] 2/5 probing Command modifier (Cmd+Shift+R must open the Run… dialog)"
-MOD=""; RUN_KEYS=""
 for cand in $MODS; do
     key esc; key esc
     combo="${cand}-shift-r"
@@ -168,10 +271,11 @@ for cand in $MODS; do
     fi
     echo "[desktop-test]   '$combo' did not open Run… (OCR: $(printf '%s' "$t" | tr '\n' ' ' | grep -oiE 'run|cancel|command' | tr '\n' ',' | sed 's/,$//'))"
 done
+fi
 if [ -z "$MOD" ]; then
-    echo "[desktop-test]   -> the QEMU keyname for GNUstep's Command modifier is wrong (see run-*.ppm in boot-artifacts),"
-    echo "[desktop-test]      or the Run… detection missed the dialog. Set GATE_CMD_MODS and re-run."
-    gate_fail "Command modifier not found" "no modifier opened the Run… dialog (tried: $MODS)"
+    echo "[desktop-test]   -> the QEMU keyname for GNUstep's Command modifier is wrong (see run-*.ppm and quit-*.ppm in boot-artifacts),"
+    echo "[desktop-test]      or the detection missed the dialog. Set GATE_CMD_MODS and re-run."
+    gate_fail "Command modifier not found" "no modifier opened the Run… dialog or asked to quit Setup Assistant (tried: $MODS)"
 fi
 
 # --- 3 & 4. close windows, then open About This Computer (needs the modifier) --
@@ -188,34 +292,50 @@ if [ -n "$MOD" ]; then
 fi
 
 # --- 5. About This Computer up AND the menu bar STILL present -----------------
-# Require BOTH "About This Computer" and "Workspace" in the SAME (final) frame.
-# "Workspace" was checked in step 1, but the menu bar can crash/vanish between
-# then and the capture (gershwin-desktop/gershwin-components#98) — we must never
-# publish a menu-less screenshot, and a menu that dies after login must fail here.
+# Require BOTH "About This Computer" and the menu bar in the SAME (final) frame.
+# The menu bar was checked in step 1, but it can crash/vanish between then and
+# the capture (gershwin-desktop/gershwin-components#98) — we must never publish
+# a menu-less screenshot, and a menu that dies after login must fail here.
 about=0; menu=0
 if [ -n "$MOD" ]; then
-    echo "[desktop-test] 5/5 verifying 'About This Computer' + menu bar ('Workspace') (<= ${ABOUT_DEADLINE}s)"
-    END=$(( $(date +%s) + ABOUT_DEADLINE )); i=0
-    while [ "$(date +%s)" -lt "$END" ]; do
-        i=$((i + 1)); f="tests/about-$(printf '%03d' "$i").ppm"; dump "$f"
-        [ -s "$f" ] || { sleep 2; continue; }
-        LAST="$f"; text=$(ocr "$f"); about=0; menu=0
-        has 'About[[:space:]]*This[[:space:]]*Computer' "$text" && about=1
-        has 'Workspace' "$text" && menu=1
-        echo "[desktop-test]   frame $i: About=$about Menu(Workspace)=$menu"
-        { [ "$about" -eq 1 ] && [ "$menu" -eq 1 ]; } && break
-        sleep 2
-    done
+    echo "[desktop-test] 5/5 verifying 'About This Computer' + menu bar (<= ${ABOUT_DEADLINE}s)"
+    wait_about about
+    if [ "$about" -ne 1 ]; then
+        # Where Menu owns About This Computer, uitest has no command for it and
+        # the Run… dialog opened nothing. Menu's search (Cmd+Space) finds its
+        # menu items by title, the system menu's first, and Enter chooses the
+        # highlighted one. Keyboard only, like the rest of this gate.
+        echo "[desktop-test]   no About window from '$CMD' — trying Menu's search (${MOD}-spc -> 'about this')"
+        key esc
+        mon "sendkey ${MOD}-spc"; sleep 1.5
+        type_str "about this"; sleep 1.5
+        # Enter only once the result row is listed (the first search of a
+        # session takes a moment), and again while the box stays up.
+        n=0
+        while [ "$n" -lt 8 ]; do
+            n=$((n + 1)); f="tests/search-$(printf '%03d' "$n").ppm"; dump "$f"
+            text=$(ocr "$f")
+            search_open "$text" || break
+            if has 'About[[:space:]]*This[[:space:]]*Computer' "$text"; then
+                echo "[desktop-test]   search lists About This Computer — Enter"
+                key ret
+            fi
+            sleep 2
+        done
+        park
+        wait_about about-search
+    fi
 fi
 
 # --- 6. record any About/menu failure, then capture + (soft) annotate + exit --
 if [ "$about" -eq 1 ] && [ "$menu" -ne 1 ]; then
-    echo "[desktop-test]   About is up but the 'Workspace' menu is gone (crashed after step 1) — see gershwin-components#98."
-    gate_fail "menu bar missing" "About up but Workspace menu absent at capture (#98)"
+    echo "[desktop-test]   About is up but the menu bar is gone (crashed after step 1) — see gershwin-components#98."
+    gate_fail "menu bar missing" "About up but menu bar absent at capture (#98)"
 elif [ "$about" -ne 1 ]; then
     if [ -n "$MOD" ]; then
-        echo "[desktop-test]   Run… opened but no About window — Workspace may need -d (to vend uitest's DO), or uitest not on PATH."
-        gate_fail "About window absent" "uitest ran but produced no About window"
+        echo "[desktop-test]   no About window — neither '$CMD' in the Run… dialog (Workspace may need -d to vend uitest's DO,"
+        echo "[desktop-test]      or uitest is not on PATH) nor 'about this' in Menu's search opened one."
+        gate_fail "About window absent" "neither uitest nor Menu's search produced an About window"
     else
         gate_fail "About window absent" "skipped — no Command modifier"
     fi
