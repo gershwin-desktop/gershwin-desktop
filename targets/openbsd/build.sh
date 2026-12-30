@@ -15,8 +15,12 @@
 #
 # Layout of the live system: the ISO 9660 file system (Rock Ridge) of the
 # medium is the root file system, mounted read-only by the unmodified kernel.
-# /etc/rc sources /etc/rc.live early, which copies /dev, /etc, /var, /root,
-# /home and /Local into memory file systems (see resources/rc.live).
+# /usr and /System are zstd-compressed squashfs images on it (usr.sqfs,
+# System.sqfs). OpenBSD has no compressed file system in the kernel, so they
+# are mounted through FUSE by squashfuse, which is compiled here as a static
+# program for /sbin. /etc/rc sources /etc/rc.live early, which mounts the two
+# images and copies /dev, /etc, /var, /root, /home and /Local into memory
+# file systems (see resources/rc.live).
 #
 # Environment:
 #   CHANNEL              rc | dev, infixed into the ISO name (unset: no infix)
@@ -71,6 +75,11 @@ SETS="base xbase xshare xfont xserv man"
 BUILD_ONLY_PKGS="gmake|cmake|git|autoconf|automake|libtool|wget|libXrandr"
 OSSUPPORT_URL="https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${GERSHWIN_REF}/Library/OSSupport/openbsd.txt"
 
+# squashfuse: mounts the squashfs images in the live system
+SQUASHFUSE_VERSION=0.6.1
+SQUASHFUSE_SHA256=7b18a58c40a3161b5c329ae925b72336b5316941f906b446b8ed6c5a90989f8c
+SQUASHFUSE_URL="https://github.com/vasi/squashfuse/releases/download/${SQUASHFUSE_VERSION}/squashfuse-${SQUASHFUSE_VERSION}.tar.gz"
+
 log() { echo "==> $*"; }
 
 # Errata patches installed on the build host, oldest first
@@ -92,6 +101,14 @@ stage_fetch() {
 		ftp -V -o ossupport-openbsd.txt.part "$OSSUPPORT_URL"
 		mv ossupport-openbsd.txt.part ossupport-openbsd.txt
 	fi
+	_f="squashfuse-${SQUASHFUSE_VERSION}.tar.gz"
+	if [ ! -s "$_f" ]; then
+		log "Fetching $_f"
+		ftp -V -o "$_f.part" "$SQUASHFUSE_URL"
+		mv "$_f.part" "$_f"
+	fi
+	[ "$(sha256 -q "$_f")" = "$SQUASHFUSE_SHA256" ] ||
+	    { echo "Checksum mismatch for $_f" >&2; exit 1; }
 	_files="SHA256.sig bsd.mp cdbr cdboot BOOTX64.EFI BOOTIA32.EFI"
 	for _s in $SETS; do _files="$_files ${_s}${RELS}.tgz"; done
 	for _f in $_files; do
@@ -324,8 +341,48 @@ EOF
 }
 
 # --- iso: BIOS + UEFI bootable ISO 9660 image --------------------------------
+# Compile squashfuse on the build host as a static program: in the live
+# system it has to run before /usr, and with it every shared library, exists.
+build_squashfuse() {
+	_src="${WORKDIR}/squashfuse-${SQUASHFUSE_VERSION}"
+	if [ ! -x "${_src}/squashfuse" ]; then
+		log "Compiling squashfuse ${SQUASHFUSE_VERSION}"
+		[ -e /usr/local/lib/libzstd.a ] || pkg_add -I zstd
+		rm -rf "$_src"
+		tar -xzf "${DIST}/squashfuse-${SQUASHFUSE_VERSION}.tar.gz" -C "$WORKDIR"
+		# Two OpenBSD specifics, see the patch: directory entries must
+		# not carry offsets, and files are read without being opened
+		patch -s -d "$_src" -p0 <"${RES}/squashfuse-openbsd.patch"
+		(cd "$_src" &&
+		    ./configure --disable-demo --disable-shared \
+		        --without-lzo --without-lz4 --without-xz \
+		        CPPFLAGS="-I/usr/local/include -DSQFS_BROKEN_DIR_OFFSETS=1 -DSQFS_READ_WITHOUT_OPEN=1" \
+		        LDFLAGS="-L/usr/local/lib" >configure.log 2>&1 &&
+		    make squashfuse LDFLAGS="-L/usr/local/lib -all-static" >make.log 2>&1) ||
+		    { tail -30 "${_src}/configure.log" "${_src}/make.log" >&2; exit 1; }
+	fi
+	install -m 555 "${_src}/squashfuse" "${ROOT}/sbin/squashfuse"
+}
+
 stage_iso() {
 	command -v xorriso >/dev/null || pkg_add -I xorriso
+	command -v mksquashfs >/dev/null || pkg_add -I squashfs-tools
+
+	build_squashfuse
+	# One FUSE device per mounted image; MAKEDEV all creates only fuse0
+	[ -e "${ROOT}/dev/fuse1" ] || mknod -m 600 "${ROOT}/dev/fuse1" c 92 1
+
+	# /usr and /System go on the medium as compressed images, and as empty
+	# directories to mount them on
+	_img="${WORKDIR}/img"
+	rm -rf "$_img"
+	mkdir -p "${_img}/empty"
+	for _d in usr System; do
+		log "Compressing /${_d}"
+		mksquashfs "${ROOT}/${_d}" "${_img}/${_d}.sqfs" -comp zstd \
+		    -Xcompression-level 19 -b 262144 -noappend -no-progress >/dev/null
+		ls -l "${_img}/${_d}.sqfs"
+	done
 
 	# El Torito boot images: cdbr (BIOS; loads /cdboot) and a FAT image
 	# holding the EFI boot loaders, as on the OpenBSD install media
@@ -357,7 +414,10 @@ stage_iso() {
 	    -R -l -d -N -V GERSHWIN -A "Gershwin on OpenBSD ${REL}" \
 	    -b cdbr -no-emul-boot -c boot.catalog \
 	    -eltorito-alt-boot -e eficdboot -no-emul-boot \
-	    -o "$ISO" "$ROOT"
+	    -graft-points -m "${ROOT}/usr" -m "${ROOT}/System" \
+	    -o "$ISO" "$ROOT" \
+	    "usr=${_img}/empty" "System=${_img}/empty" \
+	    "usr.sqfs=${_img}/usr.sqfs" "System.sqfs=${_img}/System.sqfs"
 	ls -l "$ISO"
 }
 

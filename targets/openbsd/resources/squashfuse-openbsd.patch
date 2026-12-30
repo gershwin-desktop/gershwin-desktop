@@ -1,0 +1,49 @@
+--- hl.c.orig
++++ hl.c
+@@ -157,7 +157,12 @@
+ 		else
+ 			name = "..";
+ 		offset += 1;
+-		if (filler(buf, name, &st, (sqfs_off_t) offset
++		if (filler(buf, name, &st,
++#ifdef SQFS_BROKEN_DIR_OFFSETS
++			   0
++#else
++			   (sqfs_off_t) offset
++#endif
+ #if FUSE_USE_VERSION >= 30
+ 			   , 0
+ #endif
+@@ -231,8 +236,31 @@
+ static int sqfs_hl_op_read(const char *path, char *buf, size_t size,
+ 		off_t off, struct fuse_file_info *fi) {
+ 	sqfs *fs;
++	sqfs_inode *inode;
++#ifdef SQFS_READ_WITHOUT_OPEN
++	/* The OpenBSD kernel also reads files it has not opened, or has
++	 * already closed (the ELF interpreter at exec time, page-ins of
++	 * mapped files), so the handle from open cannot be relied on. Look
++	 * the file up by path and remember the last one. This FUSE library
++	 * runs a single thread. */
++	static sqfs_inode last_inode;
++	static char *last_path;
++	if (!last_path || strcmp(last_path, path) != 0) {
++		free(last_path);
++		last_path = NULL;
++		if (sqfs_hl_lookup(&fs, &last_inode, path))
++			return -ENOENT;
++		last_path = strdup(path);
++	} else {
++		sqfs_hl_lookup(&fs, NULL, NULL);
++	}
++	inode = &last_inode;
++	if (!S_ISREG(inode->base.mode))
++		return -EISDIR;
++#else
+ 	sqfs_hl_lookup(&fs, NULL, NULL);
+-	sqfs_inode *inode = (sqfs_inode*)(intptr_t)fi->fh;
++	inode = (sqfs_inode*)(intptr_t)fi->fh;
++#endif
+ 
+ 	off_t osize = size;
+ 	if (sqfs_read_range(fs, inode, off, &osize, buf))

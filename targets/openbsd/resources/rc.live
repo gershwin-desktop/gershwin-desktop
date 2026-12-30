@@ -2,13 +2,21 @@
 # its "umount -a", before anything is written.
 #
 # The root file system is the read-only ISO 9660 file system of the boot
-# medium, mounted directly by the stock GENERIC.MP kernel. OpenBSD has no
-# union or compressed file system, so everything that has to be writable is
-# copied into memory file systems here, before the rest of /etc/rc runs.
-# /usr, /usr/local and /System stay read-only on the medium.
+# medium, mounted directly by the stock GENERIC.MP kernel. /usr and /System
+# are compressed squashfs images on it. The OpenBSD kernel has no compressed
+# file system, so they are mounted through FUSE by /sbin/squashfuse, a static
+# program. Everything that has to be writable is copied into memory file
+# systems, before the rest of /etc/rc runs. /usr and /System stay read-only.
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
+
+# Only /bin and /sbin exist until /usr is mounted
+if [ ! -x /usr/bin/grep ]; then
+	echo 'live: mounting the compressed /usr and /System'
+	squashfuse -o allow_other /usr.sqfs /usr
+	squashfuse -o allow_other /System.sqfs /System
+fi
 
 if ! mount | grep -q ' on /tmp type mfs'; then
 	echo 'live: creating memory file systems'
