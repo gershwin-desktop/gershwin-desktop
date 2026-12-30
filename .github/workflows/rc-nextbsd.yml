@@ -11,11 +11,6 @@ name: rc-nextbsd
 # test an image that doesn't exist.
 
 on:
-  push:
-    branches: [main]
-    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd.yml']
-  pull_request:
-    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd.yml', '!.github/actions/publish-continuous/**', '!targets/nextbsd/rpi5-image.sh', '!targets/nextbsd/pkglist-aarch64.txt']
   workflow_dispatch:
 
 permissions:

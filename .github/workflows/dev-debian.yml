@@ -8,11 +8,6 @@ name: dev-debian
 # Trigger: targets/debian/** or shared .github/actions/**; README never builds.
 
 on:
-  push:
-    branches: [main]
-    paths: ['targets/debian/**', '.github/actions/**', '.github/workflows/dev-debian.yml']
-  pull_request:
-    paths: ['targets/debian/**', '.github/actions/**', '.github/workflows/dev-debian.yml', '!.github/actions/publish-continuous/**']
   workflow_dispatch:
 
 permissions:
