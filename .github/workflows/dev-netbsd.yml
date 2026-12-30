@@ -61,6 +61,16 @@ jobs:
           rm -rf prebuilt.tmp
           [ -s targets/netbsd/prebuilt/system.txz ] || echo "No prebuilt Gershwin found: it will be compiled in the image"
 
+      # A kernel module for the release below. It only needs the kernel's
+      # headers and a compiler, so it is built here and not in the VM.
+      - name: Build the boot splash module
+        run: |
+          mkdir -p "$RUNNER_TEMP/syssrc"
+          curl -fsSL --retry 3 https://cdn.NetBSD.org/pub/NetBSD/NetBSD-11.1/source/sets/syssrc.tgz |
+            tar -xz -C "$RUNNER_TEMP/syssrc" usr/src/sys usr/src/common
+          sh targets/netbsd/bootsplash/build.sh "$RUNNER_TEMP/syssrc/usr/src" "$RUNNER_TEMP/bootsplash"
+          cp "$RUNNER_TEMP/bootsplash/bootsplash.kmod" targets/netbsd/bootsplash/
+
       - name: Build ISO inside NetBSD VM
         uses: vmactions/netbsd-vm@v1
         with:
