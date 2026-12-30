@@ -121,7 +121,9 @@ for f in start4.elf fixup4.dat bootcode.bin start.elf fixup.dat; do
     [ -s "$BOOTSTAGE/$f" ] || { echo "ERROR: $f is empty" >&2; exit 1; }
 done
 # disable-bt puts the PL011 UART on GPIO 14/15 for the serial console of the
-# boards with Bluetooth, as FreeBSD's Pi image does.
+# boards with Bluetooth whose Bluetooth NextBSD does not drive yet, as
+# FreeBSD's Pi image does. The Pi 4 keeps its PL011 for Bluetooth; its
+# console is on the mini UART at the same pins.
 fetch -o "$BOOTSTAGE/overlays/disable-bt.dtbo" \
     "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FIRMWARE_TAG}/boot/overlays/disable-bt.dtbo"
 assert_fdt "$BOOTSTAGE/overlays/disable-bt.dtbo"
@@ -163,6 +165,28 @@ EOF
 dtc -@ -I dts -O dtb -o "$BOOTSTAGE/overlays/nextbsd-sd-3v3.dtbo" "$WORK/nextbsd-sd-3v3.dts"
 assert_fdt "$BOOTSTAGE/overlays/nextbsd-sd-3v3.dtbo"
 
+# The Pi 4 Bluetooth core sits on the PL011 (uart0). FreeBSD does not take
+# that UART's clock from the firmware clock provider, so without a
+# clock-frequency it programs no baud rate and the core never answers; 48 MHz
+# is the UART clock the firmware sets up.
+cat > "$WORK/nextbsd-bt-uart.dts" <<'EOF'
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2711";
+
+	fragment@0 {
+		target = <&uart0>;
+		__overlay__ {
+			clock-frequency = <48000000>;
+		};
+	};
+};
+EOF
+dtc -@ -I dts -O dtb -o "$BOOTSTAGE/overlays/nextbsd-bt-uart.dtbo" "$WORK/nextbsd-bt-uart.dts"
+assert_fdt "$BOOTSTAGE/overlays/nextbsd-bt-uart.dtbo"
+
 # NextBSD's own overlays enable the v3d and vc4 KMS nodes its display drivers
 # bind to; without them the desktop has no KMS display.
 fetch -o "$WORK/rpi5-overlays.tar.gz" "$OVERLAYS_URL"
@@ -175,6 +199,8 @@ done
 
 # The [pi5] lines are NextBSD's rpi5 config.txt; see nextbsd/nextbsd build.sh
 # for why each is there (hotplug forcing, framebuffers, KMS overlays, PCIe).
+# The Pi 4 also runs its desktop on KMS (nextbsd-vc4-kms-pi4), which gives it
+# HDMI sound and lets the desktop follow the cable between its two ports.
 # Every board starts its kernel directly with the same cmdline.txt; there is
 # no U-Boot or loader on the way. [pi4] also matches the 400 and CM4, [pi3]
 # the 3B+, 3A+ and CM3; the Pi 2 must be a v1.2, the 64-bit one.
@@ -203,8 +229,9 @@ framebuffer_ignore_alpha=1
 
 [pi4]
 kernel=kernel8-rpi.img
-dtoverlay=disable-bt
 dtoverlay=nextbsd-sd-3v3
+dtoverlay=nextbsd-bt-uart
+dtoverlay=nextbsd-vc4-kms-pi4
 
 [pi3]
 kernel=kernel8-rpi.img
