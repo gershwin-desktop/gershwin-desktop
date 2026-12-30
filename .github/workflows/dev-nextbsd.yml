@@ -1,9 +1,14 @@
 name: dev-nextbsd
 
-# Reference flavor for the monorepo: build -> gate -> publish, on EVERY run.
-# The build is the only flavor-specific bit (inline, in a FreeBSD VM). Everything
-# else is the shared layer every flavor calls: free-disk, screenshot-gate (boot
-# + greeter login + desktop-render check, init-agnostic), publish-continuous.
+# build -> gate -> publish, on EVERY run, in one job: handing a 1 GB ISO from job
+# to job took longer than the steps themselves need to start. The build is the
+# only flavor-specific bit (inline, in a FreeBSD VM). The rest is the shared layer
+# every flavor calls: screenshot-gate (boot + greeter login + desktop-render
+# check, init-agnostic) and publish-continuous. No free-disk: it takes two minutes
+# to free space this build does not need.
+#
+# Kept across runs: the base snapshot (NextBSD and GNUstep, as long as nothing in
+# them changes) and the compiler cache of everything else, see build.sh.
 #
 # Trigger: this flavor's target (targets/nextbsd/**) or shared actions (.github/actions/**);
 # README and other top-level files never build. There is NO "reuse the last ISO"
@@ -22,14 +27,12 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: build (nextbsd amd64)
+  image:
+    name: build, test and publish (nextbsd amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/free-disk
 
       - name: Resolve gershwin-developer ref (dev if it exists, else main)
         id: gd
@@ -40,7 +43,29 @@ jobs:
             echo "ref=main" >> "$GITHUB_OUTPUT"; echo "gershwin-developer: no dev branch — using main"
           fi
 
+      - name: Name the base snapshot after its contents
+        id: base
+        run: |
+          set -euo pipefail
+          key=$(sh ./targets/nextbsd/base-key.sh amd64 "${{ steps.gd.outputs.ref }}" dev)
+          echo "key=nextbsd-base-amd64-dev-$key" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Restore the base snapshot
+        id: restore-base
+        uses: actions/cache/restore@v4
+        with:
+          path: .basesnapshot
+          key: ${{ steps.base.outputs.key }}
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: nextbsd-ccache-amd64-dev-${{ github.run_id }}
+          restore-keys: nextbsd-ccache-amd64-dev-
+
       - name: Build ISO inside FreeBSD VM
+        id: build
         uses: vmactions/freebsd-vm@v1
         with:
           release: "15.1"
@@ -50,96 +75,53 @@ jobs:
           cpu: 4
           mem: 8192
           prepare: |
-            pkg install -y git
+            pkg install -y git ccache patchelf
           run: |
             set -e
             export TARGET_ARCH=amd64
             export CHANNEL=dev
             export GERSHWIN_REF=${{ steps.gd.outputs.ref }}
             export GERSHWIN_BRANCH=dev
+            export BASE_SNAPSHOT_DIR="$PWD/.basesnapshot"
+            export CCACHE_HOST_DIR="$PWD/.ccache"
             /bin/sh ./targets/nextbsd/build.sh
             ls -lh /usr/local/gon-build/iso/
             mkdir -p out
-            cp /usr/local/gon-build/iso/*.iso out/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gershwin-nextbsd-amd64
-          path: out
-          retention-days: 1
-          if-no-files-found: error
-
-  test:
-    name: boot + login + screenshot (nextbsd amd64)
-    needs: [build]
-    if: ${{ needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download fresh build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: gershwin-nextbsd-amd64
-          path: artifacts
+            mv /usr/local/gon-build/iso/*.iso out/
 
       # The whole boot -> greeter -> admin login -> desktop-render gate lives in
       # the shared action. It observes the Gershwin greeter/desktop from outside
-      # the guest, so it is identical for every flavor (init-agnostic). A failure
-      # here fails the job and blocks publish (needs.test.result == 'success').
+      # the guest, so it is identical for every flavor (init-agnostic). On the dev
+      # channel failed checks are listed in the release and do not block it.
       - uses: ./.github/actions/screenshot-gate
         with:
           flavor: nextbsd
-          iso-dir: artifacts
+          iso-dir: out
           arch: amd64
           soft-fail: true
 
-  publish:
-    name: publish nextbsd-dev
-    # Public release is gated on boot + login + screenshot all passing.
-    needs: [build, test]
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && needs.build.result == 'success' && needs.test.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download ISO
-        uses: actions/download-artifact@v4
-        with:
-          name: gershwin-nextbsd-amd64
-          path: dist
-
-      - name: Download screenshot
-        continue-on-error: true
-        uses: actions/download-artifact@v4
-        with:
-          name: desktop-screenshot
-          path: screenshot
-
-      - uses: ./.github/actions/publish-continuous
+      - name: Publish nextbsd-dev
+        if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
+        uses: ./.github/actions/publish-continuous
         with:
           tag: nextbsd-dev
           title: NextBSD (dev)
-          assets-dir: dist
+          assets-dir: out
           screenshot: screenshot/gershwin-on-nextbsd.png
           token: ${{ secrets.GITHUB_TOKEN }}
 
-  cleanup:
-    name: purge run ISO artifact
-    needs: [build, test, publish]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Delete this run's ISO/screenshot artifacts (job-handoff only; ISO is on the release)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
-            --jq '.artifacts[] | select(.name != "boot-artifacts") | .id' \
-          | while read -r id; do
-              gh api -X DELETE "/repos/$GITHUB_REPOSITORY/actions/artifacts/$id" \
-                && echo "deleted artifact $id"
-            done
+      # Last, so that the ISO does not wait for them, and also when a later step
+      # than the build failed.
+      - name: Save the base snapshot
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.restore-base.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .basesnapshot
+          key: ${{ steps.base.outputs.key }}
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: nextbsd-ccache-amd64-dev-${{ github.run_id }}
