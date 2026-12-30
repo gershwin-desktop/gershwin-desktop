@@ -154,14 +154,9 @@ install_packages() {
     # of the image.
     ossupport="${WORKDIR}/ossupport-netbsd.txt"
     rm -f "${ossupport}"
-    # TEMPORARY: the second ref, until gershwin-developer's NetBSD support
-    # (pull request 95) is on its dev branch.
-    for ref in "${GERSHWIN_REF}" claude/project-thread-d294h9; do
-        ftp -V -o "${ossupport}" \
-            "https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${ref}/Library/OSSupport/netbsd.txt" &&
-            [ -s "${ossupport}" ] && break
+    ftp -V -o "${ossupport}" \
+        "https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${GERSHWIN_REF}/Library/OSSupport/netbsd.txt" ||
         rm -f "${ossupport}"
-    done
     [ -s "${ossupport}" ] || error "cannot fetch gershwin-developer's Library/OSSupport/netbsd.txt"
     if [ -n "${GERSHWIN_SYSTEM}" ]; then
         packages=$(grep -v '^#' "${ossupport}" | grep -vxE "${BUILD_ONLY_PACKAGES}")

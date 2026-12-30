@@ -163,7 +163,9 @@ while [ "$(date +%s)" -lt "$END" ]; do
     # "Workspace" is menu-bar text -> full-frame OCR; "System Disk" is the small
     # top-right icon label -> corner OCR (full frame can't read it).
     { has 'System[[:space:]]*Disk' "$corner" || has 'System[[:space:]]*Disk' "$text"; } && d=1
-    has 'Workspace' "$text" && w=1
+    # The Command glyph left of the application's name can swallow its first
+    # letters ("kspace File Edit View"): the menu that follows settles it.
+    has 'Workspace|kspace[[:space:]]+File[[:space:]]+Edit' "$text" && w=1
     # Setup Assistant opens in front at the first login and the menu bar then
     # shows its menus, not Workspace's: the desktop is up all the same.
     sa=0; [ "$w" -eq 0 ] && has 'Setup[[:space:]]*Assistant' "$text" && { sa=1; w=1; }
