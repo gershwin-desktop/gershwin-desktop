@@ -1,0 +1,70 @@
+--- a/sys/arch/i386/stand/lib/bootmenu.c
++++ b/sys/arch/i386/stand/lib/bootmenu.c
+@@ -139,6 +139,22 @@
+ {
+ 	int choice;
+ 	char input[80];
++	extern char twiddle_toggle;
++
++	/*
++	 * Boot the default entry after the timeout without showing a menu or
++	 * a countdown.  Any key except return opens the menu.
++	 */
++	if (bootcfg_info.timeout >= 0) {
++		input[0] = awaitkey(bootcfg_info.timeout, 0);
++		if (input[0] == '\0' || input[0] == '\r' || input[0] == '\n') {
++			twiddle_toggle = 1;
++			docommandchoice(bootcfg_info.def);
++			twiddle_toggle = 0;
++		}
++		/* A key was pressed, or booting failed. */
++		bootcfg_info.timeout = -1;
++	}
+ 
+ 	/*
+ 	 * If we have a single menu entry with empty description and
+--- a/sys/arch/i386/stand/efiboot/efimemory.c
++++ b/sys/arch/i386/stand/efiboot/efimemory.c
+@@ -328,12 +328,8 @@
+ void
+ efi_memory_probe(void)
+ {
+-	EFI_MEMORY_DESCRIPTOR *mdtop, *md, *next;
+ 	EFI_STATUS status;
+ 	EFI_PHYSICAL_ADDRESS bouncebuf;
+-	UINTN i, n, NoEntries, MapKey, DescriptorSize, MappingSize;
+-	UINT32 DescriptorVersion;
+-	int memtype;
+ 
+ 	bouncebuf = EFI_ALLOCATE_MAX_ADDRESS;
+ 	status = uefi_call_wrapper(BS->AllocatePages, 4, AllocateMaxAddress,
+@@ -341,29 +337,6 @@
+ 	if (EFI_ERROR(status))
+ 		panic("couldn't allocate kernel space.");
+ 	efi_loadaddr = bouncebuf;
+-
+-	mdtop = efi_memory_get_map(&NoEntries, &MapKey, &DescriptorSize,
+-	    &DescriptorVersion, false);
+-	printf(" mem[");
+-	for (i = 0, n = 0, md = mdtop; i < NoEntries; i++, md = next) {
+-		next = NextMemoryDescriptor(md, DescriptorSize);
+-
+-		memtype = getmemtype(md);
+-		if (memtype != BIM_Memory)
+-			continue;
+-
+-		MappingSize = md->NumberOfPages * EFI_PAGE_SIZE;
+-		if (MappingSize < 12 * 1024)	/* XXX Why? from OpenBSD */
+-			continue;
+-
+-		if (n++ > 0)
+-			printf(" ");
+-		printf("0x%" PRIxMAX "-0x%" PRIxMAX, (uintmax_t)md->PhysicalStart,
+-		    (uintmax_t)(md->PhysicalStart + MappingSize - 1));
+-	}
+-	printf("]\n");
+-
+-	FreePool(mdtop);
+ }
+ 
+ void
