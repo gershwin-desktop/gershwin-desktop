@@ -3,7 +3,7 @@ description: >
   Boot a flavor's ISO in QEMU+OVMF, log in as admin, and gate the publish on an
   interactive desktop check — all driven from OUTSIDE the guest over the QEMU
   monitor (screendump + sendkey; no mouse, nothing in-guest). Each step is a hard
-  gate: greeter (or auto-login desktop) appears -> desktop OCRs "System Disk" AND "Workspace" -> close
+  gate: greeter (or auto-login desktop) appears -> desktop OCRs "System Disk" AND "Filer" -> close
   windows (Cmd+W) -> open About This Computer (Cmd+R, run "uitest aboutcomputer"; on dev,
   where Menu owns it, quit Setup Assistant first and pick it in Menu's search) -> OCR
   "About This Computer". The ONLY published screenshot (named gershwin-on-<flavor>.png
@@ -89,13 +89,13 @@ runs:
       run: sh "${{ github.action_path }}/loginwindow-test.sh"
 
     # GATE: the interactive desktop sequence — desktop renders (System Disk +
-    # Workspace) → close windows → open About This Computer (Cmd+R, "uitest
+    # Filer) → close windows → open About This Computer (Cmd+R, "uitest
     # aboutcomputer", or Menu's search where that opens nothing) → verify About + menu still present, and capture that frame
     # as the published screenshot. In hard mode (rc) any non-zero exit fails the
     # action → the job → blocks publish; in soft mode (dev, soft-fail) failures
     # are written to gate-failures.txt (listed red in the release body) and the
     # job still succeeds so the dev ISO ships.
-    - name: desktop-test (System Disk + Workspace → About This Computer)
+    - name: desktop-test (System Disk + Filer → About This Computer)
       shell: bash
       env:
         GATE_FLAVOR: ${{ inputs.flavor }}

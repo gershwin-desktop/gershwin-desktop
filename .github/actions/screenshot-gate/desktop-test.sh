@@ -8,7 +8,7 @@
 # succeeds so the dev ISO ships (we investigate from the release).
 #
 #   1. desktop rendered  — OCR must find BOTH "System Disk" and the menu bar of
-#                          the application in front: "Workspace", or "Setup
+#                          the application in front: "Filer", or "Setup
 #                          Assistant" where it opens at the first login
 #   2. discover Command  — probe sendkey modifiers. With Setup Assistant in
 #                          front, Cmd+Q must bring up its "Are you sure you want
@@ -21,7 +21,7 @@
 #                          uitest has no such command): Cmd+Space, type "about
 #                          this", Enter, which picks it in Menu's search
 #   5. About is up       — OCR must find "About This Computer" AND the menu bar
-#                          (it must still be present at capture time): "Workspace",
+#                          (it must still be present at capture time): "Filer",
 #                          or the clock at its right end while Menu's own About
 #                          window is in front and the bar shows no menus
 #   6. capture           — screendump THIS frame -> screenshot/gershwin-on-<flavor>.png,
@@ -50,7 +50,7 @@ park() {   # shove the (relative PS/2) pointer hard into the bottom-right corner
 }
 click() { mon "mouse_button 1"; sleep 0.2; mon "mouse_button 0"; sleep 0.2; }   # where the pointer is
 dump() { mon "screendump $1"; sleep 0.6; }
-ocr()  {   # OCR the whole frame (reads the menu bar: "Workspace", etc.)
+ocr()  {   # OCR the whole frame (reads the menu bar: "Filer", etc.)
     command -v tesseract >/dev/null 2>&1 || return 1
     magick "$1" -resize 200% "$1.png" 2>/dev/null || convert "$1" -resize 200% "$1.png" 2>/dev/null || return 1
     tesseract "$1.png" - 2>/dev/null | tr -d '\r'
@@ -78,6 +78,9 @@ ocr_bar() {   # OCR the right end of the menu bar: the status items and the cloc
     tesseract "$1.bar.png" - --psm 7 2>/dev/null | tr -d '\r'
 }
 has() { printf '%s' "$2" | grep -qiE "$1"; }             # has REGEX TEXT
+# The file manager's name in the menu bar. The rc images still ship Workspace,
+# the dev images Filer.
+FILE_MANAGER='Filer|Workspace'
 type_str() {
     s=$1
     while [ -n "$s" ]; do
@@ -148,7 +151,7 @@ wait_about() {   # poll for the About window AND the menu bar in the SAME frame;
         [ -s "$f" ] || { sleep 2; continue; }
         LAST="$f"; text=$(ocr "$f"); about=0; menu=0
         has 'About[[:space:]]*This[[:space:]]*Computer' "$text" && ! search_open "$text" && about=1
-        if has 'Workspace' "$text"; then menu=1
+        if has "$FILE_MANAGER" "$text"; then menu=1
         elif [ "$about" -eq 1 ] && has '[0-9]{1,2}[:.][0-9]{2}' "$(ocr_bar "$f")"; then menu=1; fi
         echo "[desktop-test]   frame $i: About=$about Menu bar=$menu"
         { [ "$about" -eq 1 ] && [ "$menu" -eq 1 ]; } && break
@@ -159,27 +162,27 @@ wait_about() {   # poll for the About window AND the menu bar in the SAME frame;
 mkdir -p tests screenshot
 
 # --- 1. desktop rendered: "System Disk" AND the menu bar ----------------------
-echo "[desktop-test] 1/5 waiting for the desktop — 'System Disk' AND 'Workspace' or 'Setup Assistant' (<= ${DESKTOP_DEADLINE}s)"
+echo "[desktop-test] 1/5 waiting for the desktop — 'System Disk' AND 'Filer' or 'Setup Assistant' (<= ${DESKTOP_DEADLINE}s)"
 END=$(( $(date +%s) + DESKTOP_DEADLINE )); i=0; up=0; sa=0; text=""; corner=""; f=""
 while [ "$(date +%s)" -lt "$END" ]; do
     i=$((i + 1)); f="tests/desk-$(printf '%03d' "$i").ppm"; dump "$f"
     [ -s "$f" ] || { sleep 3; continue; }
     text=$(ocr "$f"); corner=$(ocr_corner "$f"); d=0; w=0
-    # "Workspace" is menu-bar text -> full-frame OCR; "System Disk" is the small
+    # "Filer" is menu-bar text -> full-frame OCR; "System Disk" is the small
     # top-right icon label -> corner OCR (full frame can't read it).
     { has 'System[[:space:]]*Disk' "$corner" || has 'System[[:space:]]*Disk' "$text"; } && d=1
     # The Command glyph left of the application's name can swallow its first
-    # letters ("kspace File Edit View"): the menu that follows settles it.
-    has 'Workspace|kspace[[:space:]]+File[[:space:]]+Edit' "$text" && w=1
+    # letters ("ler File Edit View"): the menu that follows settles it.
+    has "$FILE_MANAGER|(ler|kspace)[[:space:]]+File[[:space:]]+Edit" "$text" && w=1
     # Setup Assistant opens in front at the first login and the menu bar then
-    # shows its menus, not Workspace's: the desktop is up all the same.
+    # shows its menus, not Filer's: the desktop is up all the same.
     sa=0; [ "$w" -eq 0 ] && has 'Setup[[:space:]]*Assistant' "$text" && { sa=1; w=1; }
-    echo "[desktop-test]   frame $i: System Disk=$d Workspace=$w Setup Assistant=$sa"
+    echo "[desktop-test]   frame $i: System Disk=$d Filer=$w Setup Assistant=$sa"
     { [ "$d" -eq 1 ] && [ "$w" -eq 1 ]; } && { up=1; break; }
     # If the greeter's own controls are still on screen, the first login attempt
     # didn't take — re-submit admin. Guarded on greeter text so it NEVER fires on
     # a desktop that's merely still rendering (that shows no such labels), and on
-    # the Workspace menu bar being absent: a dialog on the desktop can carry
+    # Filer's menu bar being absent: a dialog on the desktop can carry
     # greeter-like words (e.g. "Critical Error in LoginWindow"), and typing into
     # the desktop selects the System Disk icon, whose label then no longer OCRs.
     if [ "$w" -eq 0 ] && has 'Log[[:space:]]+In([^[:alpha:]]|$)|Shut[[:space:]]*Down|Username|Restart' "$text"; then
@@ -192,7 +195,7 @@ LAST="$f"
 if [ "$up" -ne 1 ]; then
     echo "[desktop-test]   full-frame OCR:"; printf '%s\n' "${text:-<none>}" | sed 's/^/[ocr] /'
     echo "[desktop-test]   corner OCR:";     printf '%s\n' "${corner:-<none>}" | sed 's/^/[ocr-ne] /'
-    gate_fail "desktop not rendered" "'System Disk'+'Workspace' not both OCR'd within ${DESKTOP_DEADLINE}s"
+    gate_fail "desktop not rendered" "'System Disk'+'Filer' not both OCR'd within ${DESKTOP_DEADLINE}s"
 else
     echo "[desktop-test] 1/5 PASS: desktop is up"
 fi
@@ -211,7 +214,7 @@ if has 'Critical[[:space:]]*Error[[:space:]]*in' "$text"; then
     # still rests where it started, in the middle of the screen and so on the
     # centred panel, off its button: a click there gives the panel the
     # keyboard, Enter aborts, and a second click, now on the desktop, makes
-    # Workspace the active application for the steps that follow.
+    # Filer the active application for the steps that follow.
     click; sleep 1
     key ret; sleep 3
     click; sleep 2
@@ -222,7 +225,7 @@ fi
 MOD=""; RUN_KEYS=""
 # With Setup Assistant in front the Run… chord would go to it, so probe with
 # Cmd+Q instead: the right modifier brings up "Are you sure you want to quit
-# Setup Assistant?", whose default button (Enter) quits it and leaves Workspace
+# Setup Assistant?", whose default button (Enter) quits it and leaves Filer
 # in front. A wrong one types a letter into a page with no text field.
 if [ "$sa" -eq 1 ]; then
     echo "[desktop-test] 2/5 probing Command modifier (Cmd+Q must ask to quit Setup Assistant)"
@@ -248,7 +251,7 @@ if [ "$sa" -eq 1 ]; then
             n=0; while [ "$n" -lt 10 ]; do
                 sleep 2; n=$((n + 1)); f="tests/quit-done-$(printf '%02d' "$n").ppm"; dump "$f"
                 [ -s "$f" ] || continue
-                LAST="$f"; has 'Workspace' "$(ocr "$f")" && break
+                LAST="$f"; has "$FILE_MANAGER" "$(ocr "$f")" && break
             done
             break
         fi
@@ -257,7 +260,7 @@ if [ "$sa" -eq 1 ]; then
     done
 else
 echo "[desktop-test] 2/5 probing Command modifier (Cmd+Shift+R must open the Run… dialog)"
-# Run… uses NSCommandKeyMask|NSShiftKeyMask + "R" (confirmed in Workspace.m), so
+# Run… uses NSCommandKeyMask|NSShiftKeyMask + "R" (Filer's Tools menu), so
 # the chord is Cmd+SHIFT+R. Probe each candidate Command modifier WITH shift.
 for cand in $MODS; do
     key esc; key esc
@@ -333,7 +336,7 @@ if [ "$about" -eq 1 ] && [ "$menu" -ne 1 ]; then
     gate_fail "menu bar missing" "About up but menu bar absent at capture (#98)"
 elif [ "$about" -ne 1 ]; then
     if [ -n "$MOD" ]; then
-        echo "[desktop-test]   no About window — neither '$CMD' in the Run… dialog (Workspace may need -d to vend uitest's DO,"
+        echo "[desktop-test]   no About window — neither '$CMD' in the Run… dialog (only images with Workspace have uitest,"
         echo "[desktop-test]      or uitest is not on PATH) nor 'about this' in Menu's search opened one."
         gate_fail "About window absent" "neither uitest nor Menu's search produced an About window"
     else

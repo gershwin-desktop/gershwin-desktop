@@ -15,6 +15,6 @@ full=$(ocr); corner=$(ocr_corner)
 chk() { printf '  %-22s' "$2:"; printf '%s' "$3" | grep -qiE "$1" && echo "detected" || echo "MISSING"; }
 echo "frame: $f"
 chk 'System[[:space:]]*Disk'                    "System Disk (corner)" "$corner"
-chk 'Workspace'                                 "Workspace (full)"     "$full"
+chk 'Filer|Workspace'                           "File manager (full)"  "$full"
 chk 'About[[:space:]]*This[[:space:]]*Computer' "About This Computer"  "$full"
 chk 'command to execute|Type the command'       "Run dialog"           "$full"

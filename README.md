@@ -6,7 +6,7 @@ Gershwin is a desktop environment based on GNUstep welcoming to switchers.
 
 ## Why Gershwin?
 
-Gershwin offers Workspace, Terminal, TextEdit, System Preferences, a native Window Manager for X11 apps, Global Menu server for GNUstep/X11 apps, and more. 
+Gershwin offers Filer (the file manager), Terminal, TextEdit, System Preferences, a native Window Manager for X11 apps, Global Menu server for GNUstep/X11 apps, and more. 
 
 * Gershwin can be built from source code in less than a few minutes using a First-class Clang/LLVM toolchain.
 * The entire system including Window Manager only consumes under 50MB of storage.

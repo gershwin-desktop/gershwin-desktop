@@ -32,7 +32,7 @@ ocr() {
 # the icon whose name matches them, and the selected "System Disk" label no
 # longer OCRs, so the desktop gate then fails on a healthy desktop; typed into
 # Setup Assistant, which opens in front at the first login, "admin" and Enter
-# press its Continue button. A menu bar ("Workspace", or "Setup Assistant")
+# press its Continue button. A menu bar ("Filer", or "Setup Assistant")
 # only exists once the session runs, so its presence means there is nothing to
 # log into. A frame that shows neither the greeter's controls nor a menu bar is
 # a session still starting or a greeter not yet drawn: wait for one of the two,
@@ -42,7 +42,7 @@ while :; do
     mon "screendump tests/before-login.ppm"
     sleep 1
     text=$(ocr tests/before-login.ppm) || break
-    if printf '%s' "$text" | grep -qE 'Workspace|Setup[[:space:]]*Assistant'; then
+    if printf '%s' "$text" | grep -qE 'Filer|Workspace|Setup[[:space:]]*Assistant'; then
         echo "[loginwindow-test] desktop already up (menu bar) - not typing"
         exit 0
     fi

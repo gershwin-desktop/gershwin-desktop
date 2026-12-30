@@ -53,8 +53,8 @@ source of truth. This skill is the operational checklist and the gotchas.
   are unset** — a green rc proves the plumbing is safe.
 - **Re-run flakes, don't "fix" them** (`gh run rerun <id>`): transient distro
   mirror errors (Arch pacstrap "download library error"), and the intermittent
-  **gdomap menu race** (desktop up but `Workspace` menu absent →
-  `System Disk=1 Workspace=0` → gate `FAIL(1)`; tracked in
+  **gdomap menu race** (desktop up but `Filer` menu absent →
+  `System Disk=1 Filer=0` → gate `FAIL(1)`; tracked in
   `gershwin-desktop/gershwin-components#98`, channel-independent).
 - Confirm success: release has `…-<channel>-<stamp>-<arch>.iso` + matching `.png`,
   and `gh api /repos/<repo>/actions/artifacts` stays near 0 (cleanup working).
