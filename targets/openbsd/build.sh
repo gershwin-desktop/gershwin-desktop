@@ -303,10 +303,12 @@ EOF
 # X on machines without a DRM driver (vesa)
 machdep.allowaperture=2
 EOF
-	# Start the kernel at once, without the boot> prompt and its timeout
+	# A short boot> prompt: any key stops the timeout, then "boot -s" starts
+	# in single user mode. The boot loader only counts full clock seconds, so
+	# 2 means one to two seconds; 1 could be over before a key is pressed.
 	cat >"${ROOT}/etc/boot.conf" <<'EOF'
 set image /bsd
-boot
+set timeout 2
 EOF
 
 	# The live hook. /etc/rc unmounts everything but the root and then mounts
