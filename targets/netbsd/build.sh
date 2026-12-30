@@ -38,6 +38,9 @@ CHANNEL="${CHANNEL:-}"   # release channel (rc/dev) infixed into the ISO name wh
 GERSHWIN_REF="${GERSHWIN_REF:-main}"
 GERSHWIN_BRANCH="${GERSHWIN_BRANCH:-}"
 GERSHWIN_SYSTEM="${GERSHWIN_SYSTEM:-}"
+# The boot splash, a kernel module for exactly this NetBSD release, built by
+# bootsplash/build.sh. Without it the ISO boots with text.
+BOOTSPLASH_KMOD="${BOOTSPLASH_KMOD:-$(cd "$(dirname "$0")" && pwd)/bootsplash/bootsplash.kmod}"
 # Packages of gershwin-developer's Library/OSSupport/netbsd.txt that only a
 # build of Gershwin needs (an extended regular expression, whole names).
 BUILD_ONLY_PACKAGES='gmake|cmake|git-base|autoconf|automake|libtool-base|pkgconf|clang|lld|wget'
@@ -394,7 +397,8 @@ make_usb_bootable() {
     # The partition both boot loaders take boot.cfg and the kernel from.
     rm -rf "${WORKDIR}/usbboot"
     mkdir -p "${WORKDIR}/usbboot"
-    for file in boot boot.cfg netbsd stage1.fs; do
+    for file in boot boot.cfg netbsd stage1.fs bootsplash.kmod; do
+        [ -f "${CD_ROOT}/${file}" ] || continue
         cp "${CD_ROOT}/${file}" "${WORKDIR}/usbboot/${file}"
     done
     makefs -t ffs -o version=1 -b 5% -f 10 "${WORKDIR}/usbboot.ffs" "${WORKDIR}/usbboot"
@@ -426,14 +430,23 @@ generate_iso() {
     cp "${stand}/boot/biosboot/boot" "${CD_ROOT}/boot"
     cp "${ROOT}/usr/mdec/bootxx_cd9660" "${WORKDIR}/bootxx_cd9660"
     cp "${HERE}/boot.cfg" "${CD_ROOT}/boot.cfg"
+    if [ -s "${BOOTSPLASH_KMOD}" ]; then
+        cp "${BOOTSPLASH_KMOD}" "${CD_ROOT}/bootsplash.kmod"
+    else
+        log "No boot splash: ${BOOTSPLASH_KMOD} does not exist"
+        sed -i.orig -e '/without splash/d' -e 's/vesa [^;]*;//' -e 's/load \/bootsplash.kmod;//' "${CD_ROOT}/boot.cfg"
+        rm -f "${CD_ROOT}/boot.cfg.orig"
+    fi
     echo "${ISO_NAME}" > "${CD_ROOT}/.iso"
 
     # UEFI: an El Torito FAT image with NetBSD's EFI boot loader, which then
     # reads boot.cfg and the kernel from the ISO 9660 file system.
     rm -rf "${WORKDIR}/efi"
-    mkdir -p "${WORKDIR}/efi/EFI/BOOT"
+    mkdir -p "${WORKDIR}/efi/EFI/BOOT" "${WORKDIR}/efi/EFI/NetBSD"
     cp "${stand}/efiboot/bootx64/bootx64.efi" "${stand}/efiboot/bootia32/bootia32.efi" \
         "${WORKDIR}/efi/EFI/BOOT/"
+    # Its own boot.cfg: it has no vesa command, firmware sets the video mode.
+    sed -e 's/vesa [^;]*;//' "${CD_ROOT}/boot.cfg" > "${WORKDIR}/efi/EFI/NetBSD/boot.cfg"
     rm -f "${WORKDIR}/efiboot.img"
     makefs -t msdos -o volume_label=EFIBOOT -s 2880k \
         "${WORKDIR}/efiboot.img" "${WORKDIR}/efi"

@@ -5,8 +5,10 @@
 # Runs as root on an OpenBSD host of the same release (CI: vmactions/openbsd-vm).
 # To keep the build short it uses existing binaries wherever it can:
 #
-#   - the OpenBSD release sets and the stock GENERIC.MP kernel, as published,
-#     plus the errata patches (syspatch) that the build host has installed
+#   - the OpenBSD release sets as published, plus the errata patches (syspatch)
+#     that the build host has installed
+#   - the objects of the release's GENERIC.MP kernel, linked once more together
+#     with a boot splash (see bootsplash/); no kernel source is compiled
 #   - binary packages installed with pkg_add; the list is gershwin-developer's
 #     Library/OSSupport/openbsd.txt
 #   - the firmware packages of OpenBSD, installed with fw_update
@@ -15,7 +17,7 @@
 #     Gershwin compiled from source inside the image
 #
 # Layout of the live system: the ISO 9660 file system (Rock Ridge) of the
-# medium is the root file system, mounted read-only by the unmodified kernel.
+# medium is the root file system, mounted read-only by the kernel itself.
 # /usr and /System are zstd-compressed squashfs images on it (usr.sqfs,
 # System.sqfs). OpenBSD has no compressed file system in the kernel, so they
 # are mounted through FUSE by squashfuse, which is compiled here as a static
@@ -40,6 +42,8 @@
 #   OPENBSD_MIRROR       default: /etc/installurl or https://cdn.openbsd.org/pub/OpenBSD
 #   WORKDIR              default /home/gershwin-build (needs about 8 GB)
 #   OUTDIR               default $WORKDIR/iso
+#   SPLASH               1 (default) | 0: the stock kernel, without boot splash
+#   SPLASH_TEXT          the words on the boot splash (default OpenBSD)
 #   STAGES               default "fetch root packages gershwin configure iso"
 
 set -e
@@ -53,6 +57,8 @@ GERSHWIN_REF="${GERSHWIN_REF:-main}"
 GERSHWIN_BRANCH="${GERSHWIN_BRANCH:-}"
 WORKDIR="${WORKDIR:-/home/gershwin-build}"
 OUTDIR="${OUTDIR:-${WORKDIR}/iso}"
+SPLASH="${SPLASH:-1}"
+SPLASH_TEXT="${SPLASH_TEXT:-OpenBSD}"
 STAGES="${STAGES:-fetch root packages gershwin configure iso}"
 
 [ "$(uname -s)" = OpenBSD ] || { echo "This script must run on OpenBSD" >&2; exit 1; }
@@ -72,6 +78,8 @@ if [ -z "${OPENBSD_MIRROR:-}" ]; then
 	OPENBSD_MIRROR="${OPENBSD_MIRROR:-https://cdn.openbsd.org/pub/OpenBSD}"
 fi
 RELURL="${OPENBSD_MIRROR}/${REL}/${ARCH}"
+# The splash knows the consoles of amd64 only
+[ "$ARCH" = amd64 ] || SPLASH=0
 
 DIST="${WORKDIR}/dist"
 ROOT="${WORKDIR}/root"
@@ -140,6 +148,19 @@ stage_fetch() {
 	signify -C -q -p "/etc/signify/openbsd-${RELS}-base.pub" -x SHA256.sig \
 	    $(echo "$_files" | sed 's/SHA256.sig//')
 
+	# The kernel's headers, for the boot splash
+	if [ "$SPLASH" = 1 ]; then
+		mkdir -p "${DIST}/src"
+		cd "${DIST}/src"
+		for _f in SHA256.sig sys.tar.gz; do
+			[ -s "$_f" ] && continue
+			log "Fetching $_f (kernel source)"
+			ftp -V -o "$_f.part" "${OPENBSD_MIRROR}/${REL}/$_f"
+			mv "$_f.part" "$_f"
+		done
+		signify -C -q -p "/etc/signify/openbsd-${RELS}-base.pub" -x SHA256.sig sys.tar.gz
+	fi
+
 	# The same errata patches as the build host has (see stage_root)
 	[ -n "$SYSPATCHES" ] || return 0
 	mkdir -p "${DIST}/syspatch"
@@ -199,9 +220,30 @@ stage_root() {
 	else
 		install -o root -g wheel -m 700 "${DIST}/bsd.mp" "${ROOT}/bsd"
 	fi
+	if [ "$SPLASH" = 1 ]; then splash_kernel; fi
 	# Package scripts run programs that need libraries from /usr/local/lib
 	mkdir -p "${ROOT}/usr/local/lib"
 	in_root "ldconfig /usr/X11R6/lib /usr/local/lib"
+}
+
+# --- splash: link the kernel's own objects with the boot splash --------------
+# The objects are the kit in the base set with which an installed system links
+# itself a new kernel at every boot. Errata patches replace some of them.
+splash_kernel() {
+	_relink="${ROOT}/usr/share/relink"
+	_kit="${WORKDIR}/kernel"
+	log "Linking the kernel with the boot splash"
+	rm -rf "$_kit"
+	mkdir -p "${_kit}/src"
+	tar -xzf "${_relink}/kernel.tgz" -C "$_kit"
+	if [ -d "${_relink}/kernel/GENERIC.MP" ]; then
+		cp "${_relink}/kernel/GENERIC.MP/"* "${_kit}/GENERIC.MP/"
+	fi
+	tar -xzf "${DIST}/src/sys.tar.gz" -C "${_kit}/src"
+	TMPDIR="$WORKDIR" sh "${HERE}/bootsplash/build.sh" "${_kit}/src/sys" \
+	    "${_kit}/GENERIC.MP" "${_kit}/bsd" "$SPLASH_TEXT"
+	install -o root -g wheel -m 700 "${_kit}/bsd" "${ROOT}/bsd"
+	rm -rf "$_kit"
 }
 
 # --- packages: pkg_add inside the tree ---------------------------------------

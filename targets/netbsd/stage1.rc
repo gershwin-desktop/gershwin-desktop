@@ -22,6 +22,8 @@ WRITABLE="etc var root Local home"
 IMAGE=gershwin.img
 
 fail() {
+	# Back from the boot splash to the text console
+	sysctl -qw hw.bootsplash.text=1 2>/dev/null
 	echo "live: $*"
 	echo "live: starting a shell; exit it to reboot"
 	sh

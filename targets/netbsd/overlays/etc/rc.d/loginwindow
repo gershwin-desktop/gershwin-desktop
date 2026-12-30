@@ -22,6 +22,8 @@ loginwindow_start()
 	PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/pkg/sbin:/usr/pkg/bin:/usr/X11R7/bin
 	export PATH
 	(
+		# The boot splash stands still from here on, for X to replace it.
+		sysctl -qw hw.bootsplash.active=0 2>/dev/null
 		# Start again when it exits, like init does for a getty.
 		while :; do
 			/System/Library/Scripts/LoginWindow.sh >> "${logfile}" 2>&1
