@@ -6,7 +6,8 @@
 # the release it targets (CI: vmactions/netbsd-vm).
 #
 # Nearly everything on the ISO is an existing binary, so a build is mostly
-# download and copy:
+# download and copy (the boot loaders are the exception, see
+# build_boot_loaders):
 #   - the NetBSD release sets (base system, kernel, native X11)
 #   - pkgsrc binary packages (gershwin-developer's Library/OSSupport/netbsd.txt,
 #     plus pkglist.txt)
@@ -48,6 +49,7 @@ case "${NETBSD_ARCH}" in
 esac
 
 SETS_URL="${SETS_URL:-https://cdn.NetBSD.org/pub/NetBSD/NetBSD-${NETBSD_RELEASE}/${NETBSD_ARCH}/binary/sets}"
+SRC_URL="${SRC_URL:-https://cdn.NetBSD.org/pub/NetBSD/NetBSD-${NETBSD_RELEASE}/source/sets}"
 PKG_PATH="${PKG_PATH:-https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/${PKG_ARCH}/${PKGSRC_BRANCH}/All}"
 export PKG_PATH
 
@@ -63,6 +65,7 @@ SETS_DIR="${WORKDIR}/sets"
 ROOT="${WORKDIR}/root"
 STAGE1="${WORKDIR}/stage1"
 CD_ROOT="${WORKDIR}/cd_root"
+LOADER="${WORKDIR}/loader"
 ISO_DIR="${WORKDIR}/iso"
 IMAGE_NAME_PREFIX="gershwin-on-netbsd"
 
@@ -97,6 +100,7 @@ unmount_root() {
     umount "${ROOT}/proc" 2>/dev/null || true
     umount "${ROOT}/kern" 2>/dev/null || true
     umount "${ROOT}/dev/pts" 2>/dev/null || true
+    umount "${LOADER}/dev" 2>/dev/null || true
 }
 trap unmount_root EXIT INT TERM
 
@@ -111,7 +115,7 @@ mount_root() {
 setup_workspace() {
     log "Preparing workspace at ${WORKDIR}..."
     unmount_root
-    for dir in "${ROOT}" "${STAGE1}" "${CD_ROOT}"; do
+    for dir in "${ROOT}" "${STAGE1}" "${CD_ROOT}" "${LOADER}"; do
         if [ -d "${dir}" ]; then
             chflags -R noschg "${dir}" 2>/dev/null || true
             rm -rf "${dir}"
@@ -329,6 +333,42 @@ build_root_image() {
     ls -lh "${CD_ROOT}/gershwin.img"
 }
 
+# Build NetBSD's boot loaders with patches/ applied; this is the one part of
+# the system that is not the released binary. In a chroot, so that it does not
+# matter what the build host has installed.
+#   efiboot-iso-on-usb.patch  some EFI firmware starts a USB stick from the El
+#                             Torito boot image, as if it were a CD; the
+#                             released loader then finds no kernel
+#   boot-quiet.patch          timeout=0 in boot.cfg boots without any text, and
+#                             a key pressed before that opens the menu
+build_boot_loaders() {
+    log "Building the boot loaders..."
+    for set in base comp; do
+        [ -s "${SETS_DIR}/${set}.tar.xz" ] ||
+            ftp -V -o "${SETS_DIR}/${set}.tar.xz" "${SETS_URL}/${set}.tar.xz" ||
+            error "cannot fetch ${set}.tar.xz"
+    done
+    [ -s "${SETS_DIR}/syssrc.tgz" ] ||
+        ftp -V -o "${SETS_DIR}/syssrc.tgz" "${SRC_URL}/syssrc.tgz" ||
+        error "cannot fetch syssrc.tgz"
+    mkdir -p "${LOADER}"
+    for set in base comp; do
+        tar -xpJf "${SETS_DIR}/${set}.tar.xz" -C "${LOADER}"
+    done
+    tar -xpzf "${SETS_DIR}/syssrc.tgz" -C "${LOADER}"
+    for patch in "${HERE}"/patches/*.patch; do
+        ( cd "${LOADER}/usr/src" && patch -p1 < "${patch}" ) || error "${patch} does not apply"
+    done
+    mount_null /dev "${LOADER}/dev"
+    for dir in boot/biosboot efiboot/bootx64 efiboot/bootia32; do
+        chroot "${LOADER}" /usr/bin/env -i PATH=/bin:/usr/bin:/sbin:/usr/sbin \
+            sh -c "cd /usr/src/sys/arch/i386/stand/${dir} && make USETOOLS=no MKMAN=no dependall" \
+            > "${WORKDIR}/loader.log" 2>&1 ||
+            { tail -50 "${WORKDIR}/loader.log"; error "building ${dir} failed"; }
+    done
+    umount "${LOADER}/dev"
+}
+
 # Print the little-endian 32 bit number at byte $2 of file $1.
 le32_at() {
     dd if="$1" bs=1 skip="$2" count=4 2>/dev/null | hexdump -e '1/4 "%u"'
@@ -381,7 +421,8 @@ generate_iso() {
     tar -xpJf "${SETS_DIR}/kern-GENERIC.tar.xz" -C "${CD_ROOT}"
     gzip -9 -c "${CD_ROOT}/netbsd" > "${CD_ROOT}/netbsd.gz"
     mv "${CD_ROOT}/netbsd.gz" "${CD_ROOT}/netbsd"
-    cp "${ROOT}/usr/mdec/boot" "${CD_ROOT}/boot"
+    stand="${LOADER}/usr/src/sys/arch/i386/stand"
+    cp "${stand}/boot/biosboot/boot" "${CD_ROOT}/boot"
     cp "${ROOT}/usr/mdec/bootxx_cd9660" "${WORKDIR}/bootxx_cd9660"
     cp "${HERE}/boot.cfg" "${CD_ROOT}/boot.cfg"
     echo "${ISO_NAME}" > "${CD_ROOT}/.iso"
@@ -390,7 +431,8 @@ generate_iso() {
     # reads boot.cfg and the kernel from the ISO 9660 file system.
     rm -rf "${WORKDIR}/efi"
     mkdir -p "${WORKDIR}/efi/EFI/BOOT"
-    cp "${ROOT}/usr/mdec/bootx64.efi" "${ROOT}/usr/mdec/bootia32.efi" "${WORKDIR}/efi/EFI/BOOT/"
+    cp "${stand}/efiboot/bootx64/bootx64.efi" "${stand}/efiboot/bootia32/bootia32.efi" \
+        "${WORKDIR}/efi/EFI/BOOT/"
     rm -f "${WORKDIR}/efiboot.img"
     makefs -t msdos -o volume_label=EFIBOOT -s 2880k \
         "${WORKDIR}/efiboot.img" "${WORKDIR}/efi"
@@ -421,7 +463,8 @@ install_gershwin() {
 # BUILD_STEPS runs a part of the build only, for working on this script.
 for step in ${BUILD_STEPS:-setup_workspace fetch_sets install_base_system \
     install_packages install_gershwin configure_system configure_gershwin \
-    cleanup_root build_stage1 build_root_image generate_iso}; do
+    cleanup_root build_stage1 build_root_image \
+    build_boot_loaders generate_iso}; do
     "${step}"
 done
 
