@@ -35,7 +35,7 @@ jobs:
           PREFIX: dev-
           SELF: dev-all.yml
           # Space-separated workflow files that dev-all must not dispatch.
-          MANUAL_ONLY: dev-netbsd.yml
+          MANUAL_ONLY: dev-netbsd.yml dev-openbsd.yml
         run: |
           set -eu
 
