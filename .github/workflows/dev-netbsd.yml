@@ -47,11 +47,6 @@ jobs:
           mkdir -p targets/netbsd/prebuilt
           ids=$(gh api "/repos/$repo/actions/artifacts?name=gershwin-netbsd-111-amd64&per_page=50" \
                   --jq ".artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"$GD_REF\") | .id" || true)
-          # TEMPORARY, until gershwin-developer's NetBSD support (its pull
-          # request 95) is merged to dev: the branch of that pull request is
-          # the only one whose runs have a NetBSD build.
-          [ -n "$ids" ] || ids=$(gh api "/repos/$repo/actions/artifacts?name=gershwin-netbsd-111-amd64&per_page=50" \
-                  --jq ".artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"claude/project-thread-d294h9\") | .id" || true)
           for id in $ids; do
             rm -rf prebuilt.tmp && mkdir prebuilt.tmp
             gh api "/repos/$repo/actions/artifacts/$id/zip" > prebuilt.tmp/a.zip || continue
