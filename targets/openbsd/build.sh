@@ -303,9 +303,10 @@ EOF
 # X on machines without a DRM driver (vesa)
 machdep.allowaperture=2
 EOF
+	# Start the kernel at once, without the boot> prompt and its timeout
 	cat >"${ROOT}/etc/boot.conf" <<'EOF'
 set image /bsd
-set timeout 3
+boot
 EOF
 
 	# The live hook. /etc/rc unmounts everything but the root and then mounts
@@ -392,6 +393,13 @@ stage_iso() {
 	# holding the EFI boot loaders, as on the OpenBSD install media
 	install -m 644 "${DIST}/cdbr" "${ROOT}/cdbr"
 	install -m 644 "${DIST}/cdboot" "${ROOT}/cdboot"
+	install -m 644 "${DIST}/BOOTX64.EFI" "${WORKDIR}/bootx64.efi"
+	install -m 644 "${DIST}/BOOTIA32.EFI" "${WORKDIR}/bootia32.efi"
+	# Without their progress messages
+	perl "${RES}/bootquiet.pl" cdbr "${ROOT}/cdbr"
+	perl "${RES}/bootquiet.pl" cdboot "${ROOT}/cdboot"
+	perl "${RES}/bootquiet.pl" efi64 "${WORKDIR}/bootx64.efi"
+	perl "${RES}/bootquiet.pl" efi32 "${WORKDIR}/bootia32.efi"
 	log "Creating the EFI boot image"
 	_efi="${WORKDIR}/eficdboot"
 	_mnt="${WORKDIR}/efimnt"
@@ -402,8 +410,8 @@ stage_iso() {
 	mkdir -p "$_mnt"
 	mount -t msdos "/dev/${_vnd}c" "$_mnt"
 	mkdir -p "${_mnt}/efi/boot"
-	cp "${DIST}/BOOTX64.EFI" "${_mnt}/efi/boot/bootx64.efi"
-	cp "${DIST}/BOOTIA32.EFI" "${_mnt}/efi/boot/bootia32.efi"
+	cp "${WORKDIR}/bootx64.efi" "${_mnt}/efi/boot/bootx64.efi"
+	cp "${WORKDIR}/bootia32.efi" "${_mnt}/efi/boot/bootia32.efi"
 	umount "$_mnt"
 	vnconfig -u "$_vnd"
 	install -m 644 "$_efi" "${ROOT}/eficdboot"
