@@ -6,7 +6,9 @@
 # are compressed squashfs images on it. The OpenBSD kernel has no compressed
 # file system, so they are mounted through FUSE by /sbin/squashfuse, a static
 # program. Everything that has to be writable is copied into memory file
-# systems, before the rest of /etc/rc runs. /usr and /System stay read-only.
+# systems, before the rest of /etc/rc runs. /usr and /System stay read-only,
+# except /usr/local, so that pkg_add works: it is a memory file system with
+# symbolic links to the files of the image, which is mounted on /usr/.local.
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
@@ -15,6 +17,7 @@ export PATH
 if [ ! -x /usr/bin/grep ]; then
 	echo 'live: mounting the compressed /usr and /System'
 	squashfuse -o allow_other /usr.sqfs /usr
+	squashfuse -o allow_other /local.sqfs /usr/.local
 	squashfuse -o allow_other /System.sqfs /System
 fi
 
@@ -46,6 +49,11 @@ if ! mount | grep -q ' on /tmp type mfs'; then
 	mfs_copy 128m /root
 	mfs_copy 128m /home
 	mfs_copy "${_localmb}m" /Local
+
+	# Only what is written to it takes up memory. Some packages need
+	# wxallowed, which the installer sets for /usr/local too.
+	mount_mfs -o wxallowed -s "$((_physmb / 2))m" swap /usr/local &&
+	    /usr/libexec/gershwin-shadowtree make /usr/.local /usr/local </local.list
 
 	# Bring up every Ethernet interface with DHCP and IPv6 autoconf
 	for _if in $(ifconfig | sed -n 's/^\([a-z]*[0-9]*\): flags=.*/\1/p'); do
