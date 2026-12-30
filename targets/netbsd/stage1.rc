@@ -1,7 +1,8 @@
 #!/bin/sh
 #
 # /etc/rc of the memory disk the boot loader hands to the kernel as its root
-# (boot.cfg: "fs /stage1.fs"). It holds nothing but /rescue. Its job is to
+# (boot.cfg: "fs /stage1.fs"). It holds /rescue and the firmware drivers
+# load while they attach (build.sh, install_stage1_firmware). Its job is to
 # find the medium, attach the compressed root image and hand over:
 #
 #   /media        the ISO 9660 file system of the medium (read-only)
@@ -72,6 +73,11 @@ mount_null /rw/tmp /ro/tmp
 
 # Device nodes: the ones of this memory disk, so ttys can change owner.
 mount_null /dev /ro/dev || fail "cannot mount /dev"
+
+# The kernel looks for firmware from this root, not from the chroot: let it
+# find the files that are only in the image as well.
+sysctl -qw hw.firmware.path=/libdata/firmware:/ro/libdata/firmware:/ro/usr/libdata/firmware ||
+	echo "live: cannot set hw.firmware.path"
 
 sysctl -qw init.root=/ro || fail "cannot set init.root"
 exit 0
