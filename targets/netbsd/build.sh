@@ -319,6 +319,7 @@ build_stage1() {
     cp "${ROOT}/dev/MAKEDEV" "${STAGE1}/dev/MAKEDEV"
     ( cd "${STAGE1}/dev" && sh ./MAKEDEV all )
     install -m 555 "${HERE}/stage1.rc" "${STAGE1}/etc/rc"
+    install -m 444 "${HERE}/stage1.profile" "${STAGE1}/etc/profile"
     makefs -t ffs -o version=1 -f 10% -b 10% "${WORKDIR}/stage1.ffs" "${STAGE1}"
     # The boot loader unpacks it.
     gzip -9 -c "${WORKDIR}/stage1.ffs" > "${CD_ROOT}/stage1.fs"
@@ -339,8 +340,8 @@ build_root_image() {
 #   efiboot-iso-on-usb.patch  some EFI firmware starts a USB stick from the El
 #                             Torito boot image, as if it were a CD; the
 #                             released loader then finds no kernel
-#   boot-quiet.patch          timeout=0 in boot.cfg boots without any text, and
-#                             a key pressed before that opens the menu
+#   boot-quiet.patch          show the menu only when a key is pressed within
+#                             the timeout, and no countdown or memory ranges
 build_boot_loaders() {
     log "Building the boot loaders..."
     for set in base comp; do
