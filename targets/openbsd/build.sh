@@ -21,13 +21,19 @@
 # /usr and /System are zstd-compressed squashfs images on it (usr.sqfs,
 # System.sqfs). OpenBSD has no compressed file system in the kernel, so they
 # are mounted through FUSE by squashfuse, which is compiled here as a static
-# program for /sbin. /etc/rc sources /etc/rc.live early, which mounts the two
+# program for /sbin. /etc/rc sources /etc/rc.live early, which mounts the
 # images and copies /dev, /etc, /var, /root, /home and /Local into memory
-# file systems (see resources/rc.live). /etc/firmware is not copied: it is on
-# the medium a second time as /firmware (the same data, stored once), and the
-# copy of /etc has a symbolic link to it. It cannot be in a compressed image,
-# since the boot loader (CPU microcode) and the kernel (graphics, Wi-Fi) read it
-# before anything but the medium is mounted.
+# file systems (see resources/rc.live).
+#
+# /usr/local is an image of its own (local.sqfs), mounted on /usr/.local. In its
+# place there is a memory file system with a shadow tree: real directories full
+# of symbolic links to the files in /usr/.local. That is what makes pkg_add work
+# without a union file system, which OpenBSD does not have.
+#
+# /etc/firmware is not copied: it is on the medium a second time as /firmware
+# (the same data, stored once), and the copy of /etc has a symbolic link to it.
+# It cannot be in a compressed image, since the boot loader (CPU microcode) and
+# the kernel (graphics, Wi-Fi) read it before anything but the medium is mounted.
 #
 # The image boots from a CD and, written as it is to a USB stick, from there
 # too, each with BIOS and UEFI (see resources/usbboot.pl). It never uses swap,
@@ -415,6 +421,7 @@ EOF
 	# what fstab lists; the live system creates its memory file systems at
 	# that point instead.
 	install -o root -g wheel -m 644 "${RES}/rc.live" "${ROOT}/etc/rc.live"
+	install -o root -g wheel -m 555 "${RES}/shadowtree.pl" "${ROOT}/usr/libexec/gershwin-shadowtree"
 	if ! grep -q rc.live "${ROOT}/etc/rc"; then
 		sed 's|^umount -a >/dev/null 2>&1$|. /etc/rc.live|' "${ROOT}/etc/rc" >"${ROOT}/etc/rc.new"
 		grep -q '^\. /etc/rc.live$' "${ROOT}/etc/rc.new" ||
@@ -479,17 +486,24 @@ stage_iso() {
 	# One FUSE device per mounted image; MAKEDEV all creates only fuse0
 	[ -e "${ROOT}/dev/fuse1" ] || mknod -m 600 "${ROOT}/dev/fuse1" c 92 1
 
-	# /usr and /System go on the medium as compressed images, and as empty
-	# directories to mount them on
+	# /usr, /usr/local and /System go on the medium as compressed images, and
+	# /usr and /System as empty directories to mount them on. The mount points
+	# below /usr have to be in its image.
 	_img="${WORKDIR}/img"
 	rm -rf "$_img"
 	mkdir -p "${_img}/empty"
-	for _d in usr System; do
+	for _d in usr usr/local System; do
 		log "Compressing /${_d}"
-		mksquashfs "${ROOT}/${_d}" "${_img}/${_d}.sqfs" -comp zstd \
-		    -Xcompression-level 19 -b 262144 -noappend -no-progress >/dev/null
-		ls -l "${_img}/${_d}.sqfs"
+		_sqfs="${_img}/${_d##*/}.sqfs"
+		set --
+		[ "$_d" = usr ] &&
+		    set -- -p "local d 755 0 0" -p ".local d 755 0 0" -e local
+		mksquashfs "${ROOT}/${_d}" "$_sqfs" -comp zstd \
+		    -Xcompression-level 19 -b 262144 -noappend -no-progress \
+		    "$@" >/dev/null
+		ls -l "$_sqfs"
 	done
+	perl "${RES}/shadowtree.pl" list "${ROOT}/usr/local" >"${_img}/local.list"
 
 	# El Torito boot images: cdbr (BIOS; loads /cdboot) and a FAT image
 	# holding the EFI boot loaders, as on the OpenBSD install media
@@ -533,7 +547,8 @@ stage_iso() {
 	    -o "$ISO" "$ROOT" \
 	    "firmware=${ROOT}/etc/firmware" \
 	    "usr=${_img}/empty" "System=${_img}/empty" \
-	    "usr.sqfs=${_img}/usr.sqfs" "System.sqfs=${_img}/System.sqfs"
+	    "usr.sqfs=${_img}/usr.sqfs" "System.sqfs=${_img}/System.sqfs" \
+	    "local.sqfs=${_img}/local.sqfs" "local.list=${_img}/local.list"
 
 	# Boot sector, GPT and disk label, so that the same image also boots
 	# from a USB stick
