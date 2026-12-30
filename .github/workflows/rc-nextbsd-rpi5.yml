@@ -14,11 +14,6 @@ name: rc-nextbsd-rpi5
 # only so far, so publish depends on the build.
 
 on:
-  push:
-    branches: [main]
-    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd-rpi5.yml']
-  pull_request:
-    paths: ['targets/nextbsd/**', '.github/actions/**', '.github/workflows/rc-nextbsd-rpi5.yml']
   workflow_dispatch:
 
 permissions:

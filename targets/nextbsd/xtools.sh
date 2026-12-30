@@ -20,8 +20,16 @@
 
 XTOOLS_QEMU=/usr/local/bin/qemu-aarch64-static
 XTOOLS_STASH="$WORK/xtools-stash"
-# The names the Gershwin build calls; they come from the llvm package.
-XTOOLS_CC="/usr/local/bin/clang /usr/local/bin/clang++"
+# The names the Gershwin build calls (CC=clang, CXX=clang++), from
+# NextBSD-toolchain. There cc and c++ are links to them, so they reach the
+# swapped compiler too, under their own names.
+XTOOLS_CC="/usr/bin/clang /usr/bin/clang++"
+# The binary tools a build calls by name. NextBSD-toolchain's are LLVM's,
+# linked with RUNPATH $ORIGIN/../lib, and rtld can't work out $ORIGIN under
+# qemu-user: it falls back to realpath on a bare argv[0] such as
+# "ar" and fails. The VM's own base tools (FreeBSD's LLVM binutils, the
+# same tools for every target) stand in for them, as clang does.
+XTOOLS_BINUTILS="ar ranlib nm strip objcopy objdump readelf size c++filt addr2line"
 
 # Whole-build setup: every chroot from step 5 on runs aarch64 binaries.
 xtools_qemu_enter() {
@@ -43,7 +51,9 @@ xtools_qemu_leave() {
 }
 
 # Swap the rootfs's clang for the VM's, for the Gershwin build only; the image
-# ships its own aarch64 clang (llvm package) untouched.
+# ships its own aarch64 clang (NextBSD-toolchain) untouched. The names are
+# links (clang -> clang-19, clang++ -> clang): mv moves the link itself and
+# puts it back afterwards.
 xtools_cc_enter() {
     # The VM's amd64 runtime linker and libraries, read-only; the rootfs's own
     # /lib and /usr/lib are aarch64.
@@ -93,12 +103,32 @@ xtools_cc_enter() {
         mv "$ROOTFS$_p" "$XTOOLS_STASH/${_p##*/}"
         cp "$WORK/xcc" "$ROOTFS$_p"
     done
+    # Each name becomes a link to a patched copy of the VM's tool, which the
+    # kernel runs natively. The link keeps the name, and llvm-ar and
+    # llvm-objcopy take their mode (ranlib, strip) from argv[0].
+    for _n in $XTOOLS_BINUTILS; do
+        _h=$(realpath "/usr/bin/$_n") \
+            || { echo "ERROR: the VM has no /usr/bin/$_n" >&2; exit 1; }
+        _d="$ROOTFS/nxbt/usr/bin/${_h##*/}"
+        if [ ! -e "$_d" ]; then
+            cp "$_h" "$_d"
+            patchelf --set-interpreter /nxb/libexec/ld-elf.so.1 --force-rpath \
+                --set-rpath /nxb/lib:/nxb/usr/lib:/nxb/usr/local/lib "$_d"
+        fi
+        [ -e "$ROOTFS/usr/bin/$_n" ] || [ -L "$ROOTFS/usr/bin/$_n" ] \
+            || { echo "ERROR: the rootfs has no /usr/bin/$_n" >&2; exit 1; }
+        mv "$ROOTFS/usr/bin/$_n" "$XTOOLS_STASH/bin-$_n"
+        ln -s "/nxbt/usr/bin/${_h##*/}" "$ROOTFS/usr/bin/$_n"
+    done
 
     # Prove the swapped toolchain produces aarch64 programs that run before
     # the build spends an hour on it.
     printf '#include <stdio.h>\nint main(void){puts("xtools ok");return 0;}\n' > "$ROOTFS/tmp/xtools.c"
     printf '#include <string>\nint main(){std::string s("ok");return s.size()!=2;}\n' > "$ROOTFS/tmp/xtools.cc"
     chroot "$ROOTFS" clang -o /tmp/xtools /tmp/xtools.c
+    chroot "$ROOTFS" clang -c -o /tmp/xtools.o /tmp/xtools.c
+    chroot "$ROOTFS" sh -c 'cd /tmp && ar rcs xtools.a xtools.o && ranlib xtools.a && nm xtools.a | grep -q " T main"' \
+        || { echo "ERROR: ar/ranlib/nm do not run in the rootfs" >&2; exit 1; }
     chroot "$ROOTFS" clang++ -o /tmp/xtools-cc /tmp/xtools.cc
     file "$ROOTFS/tmp/xtools" | grep -q 'ARM aarch64' \
         || { echo "ERROR: the swapped cc did not produce aarch64 code" >&2; exit 1; }
@@ -116,6 +146,10 @@ xtools_cc_leave() {
     for _p in $XTOOLS_CC; do
         rm -f "$ROOTFS$_p"
         mv "$XTOOLS_STASH/${_p##*/}" "$ROOTFS$_p"
+    done
+    for _n in $XTOOLS_BINUTILS; do
+        rm -f "$ROOTFS/usr/bin/$_n"
+        mv "$XTOOLS_STASH/bin-$_n" "$ROOTFS/usr/bin/$_n"
     done
     rm -rf "$ROOTFS/nxbt" "$XTOOLS_STASH"
     umount "$ROOTFS/nxb"

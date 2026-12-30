@@ -1,0 +1,43 @@
+#!/bin/sh
+#
+# PROVIDE: loginwindow
+# REQUIRE: DAEMON dbus gdomap wscons
+# KEYWORD: shutdown
+#
+# The Gershwin login window. LoginWindow.sh starts the X server and
+# LoginWindow, which logs the user in and starts the desktop session.
+
+$_rc_subr_loaded . /etc/rc.subr
+
+name="loginwindow"
+rcvar=$name
+start_cmd="loginwindow_start"
+stop_cmd="loginwindow_stop"
+pidfile="/var/run/${name}.pid"
+logfile="/var/log/LoginWindow.log"
+
+loginwindow_start()
+{
+	echo "Starting ${name}."
+	PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/pkg/sbin:/usr/pkg/bin:/usr/X11R7/bin
+	export PATH
+	(
+		# Start again when it exits, like init does for a getty.
+		while :; do
+			/System/Library/Scripts/LoginWindow.sh >> "${logfile}" 2>&1
+			sleep 2
+		done
+	) &
+	echo $! > "${pidfile}"
+}
+
+loginwindow_stop()
+{
+	echo "Stopping ${name}."
+	[ -f "${pidfile}" ] && kill "$(cat "${pidfile}")" 2>/dev/null
+	pkill -x LoginWindow 2>/dev/null
+	rm -f "${pidfile}"
+}
+
+load_rc_config $name
+run_rc_command "$1"

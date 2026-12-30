@@ -4,7 +4,8 @@ description: >
   interactive desktop check — all driven from OUTSIDE the guest over the QEMU
   monitor (screendump + sendkey; no mouse, nothing in-guest). Each step is a hard
   gate: greeter (or auto-login desktop) appears -> desktop OCRs "System Disk" AND "Workspace" -> close
-  windows (Cmd+W) -> open About This Computer (Cmd+R, run "uitest aboutcomputer") -> OCR
+  windows (Cmd+W) -> open About This Computer (Cmd+R, run "uitest aboutcomputer"; on dev,
+  where Menu owns it, quit Setup Assistant first and pick it in Menu's search) -> OCR
   "About This Computer". The ONLY published screenshot (named gershwin-on-<flavor>.png
   from the caller's flavor) is the About-This-Computer frame. Init-agnostic on
   purpose: it observes the shared
@@ -89,7 +90,7 @@ runs:
 
     # GATE: the interactive desktop sequence — desktop renders (System Disk +
     # Workspace) → close windows → open About This Computer (Cmd+R, "uitest
-    # aboutcomputer") → verify About + menu still present, and capture that frame
+    # aboutcomputer", or Menu's search where that opens nothing) → verify About + menu still present, and capture that frame
     # as the published screenshot. In hard mode (rc) any non-zero exit fails the
     # action → the job → blocks publish; in soft mode (dev, soft-fail) failures
     # are written to gate-failures.txt (listed red in the release body) and the
