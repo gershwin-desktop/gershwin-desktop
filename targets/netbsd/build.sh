@@ -17,7 +17,8 @@
 #
 # Layout of the ISO (see stage1.rc for how it boots):
 #   /boot, /boot.cfg, /netbsd    NetBSD's boot loader (BIOS and UEFI) + GENERIC
-#   /stage1.fs                   small memory disk root: /rescue + stage1.rc
+#   /stage1.fs                   small memory disk root: /rescue + stage1.rc +
+#                                the firmware drivers load while attaching
 #   /gershwin.img                the live system: vndcompress(1)ed FFS image
 #
 # The same file written to a USB stick boots too. Firmware does not look for a
@@ -288,6 +289,14 @@ configure_gershwin() {
     log "Initializing Directory Services..."
     in_root sh -c ". /System/Library/Makefiles/GNUstep.sh && dscli init"
 
+    # sudo without a password for the admin group. dscli init wrote a rule
+    # that asks for one; sudoers.d is read in name order and the last match wins.
+    echo '%admin ALL=(ALL) NOPASSWD: ALL' > "${ROOT}/usr/pkg/etc/sudoers.d/gershwin-live"
+    chmod 440 "${ROOT}/usr/pkg/etc/sudoers.d/gershwin-live"
+    in_root visudo -c
+    in_root sudo -l -U admin | grep -q 'NOPASSWD: ALL' ||
+        error "admin cannot use sudo without a password"
+
     # Log the built-in admin in without a password.
     cat > "${ROOT}/Local/Library/Preferences/LoginWindow.plist" <<'EOF'
 {
@@ -310,6 +319,23 @@ cleanup_root() {
     mkdir -p "${ROOT}/dev/pts"
 }
 
+# The kernel opens firmware files on its own root, the memory disk, never in
+# the chroot init runs the live system in. Many drivers (iwm, bwfm, radeon,
+# nouveau, ...) do that once, while they attach, before stage1.rc has mounted
+# anything, so their files must be on the memory disk itself. The directories
+# left out here are large and only read later (iwn and qat when the device is
+# brought up, amdgpu is a module that is not loaded at boot); for those,
+# stage1.rc points hw.firmware.path at the image.
+install_stage1_firmware() {
+    mkdir -p "${STAGE1}/libdata/firmware"
+    for dir in "${ROOT}"/libdata/firmware/* "${ROOT}"/usr/libdata/firmware/*; do
+        case "${dir##*/}" in amdgpu|if_iwn|qat) continue ;; esac
+        cp -R "${dir}" "${STAGE1}/libdata/firmware/"
+    done
+    [ -s "${STAGE1}/libdata/firmware/if_iwm/iwlwifi-8265-22.ucode" ] ||
+        error "the firmware is missing from the memory disk"
+}
+
 build_stage1() {
     log "Building the memory disk root..."
     tar -xpJf "${SETS_DIR}/rescue.tar.xz" -C "${STAGE1}"
@@ -323,7 +349,13 @@ build_stage1() {
     ( cd "${STAGE1}/dev" && sh ./MAKEDEV all )
     install -m 555 "${HERE}/stage1.rc" "${STAGE1}/etc/rc"
     install -m 444 "${HERE}/stage1.profile" "${STAGE1}/etc/profile"
-    makefs -t ffs -o version=1 -f 10% -b 10% "${WORKDIR}/stage1.ffs" "${STAGE1}"
+    install_stage1_firmware
+    makefs -t ffs -o version=1 -f 10% -b 2m "${WORKDIR}/stage1.ffs" "${STAGE1}"
+    # The kernel maps itself and the memory disk into 96 MB (NKL2_KIMG_ENTRIES
+    # in amd64's pmap_private.h) and does not boot when they need more.
+    stage1_mb=$(($(stat -f %z "${WORKDIR}/stage1.ffs") / 1048576))
+    log "Memory disk: ${stage1_mb} MB"
+    [ "${stage1_mb}" -le 58 ] || error "the memory disk is too large to boot (${stage1_mb} MB, at most 58)"
     # The boot loader unpacks it.
     gzip -9 -c "${WORKDIR}/stage1.ffs" > "${CD_ROOT}/stage1.fs"
 }
