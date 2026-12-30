@@ -7,6 +7,9 @@ name: dev-all
 # only requirement on a flavor workflow is that it declares `workflow_dispatch:`
 # (they all do).
 #
+# Workflows named in MANUAL_ONLY below are left out: they run only when started
+# by hand from the Actions tab.
+#
 # This dispatches the flavor workflows rather than duplicating their jobs, so
 # each one still reports as its own run with its own artifacts, gate and release
 # -- this workflow only fires the starting gun and exits.
@@ -31,6 +34,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PREFIX: dev-
           SELF: dev-all.yml
+          # Space-separated workflow files that dev-all must not dispatch.
+          MANUAL_ONLY: dev-netbsd.yml dev-openbsd.yml
         run: |
           set -eu
 
@@ -43,6 +48,7 @@ jobs:
                       | sed 's|^\.github/workflows/||' \
                       | { grep -E "^${PREFIX}" || true; } \
                       | { grep -vx "$SELF" || true; } \
+                      | { grep -vxF "$(printf '%s\n' $MANUAL_ONLY)" || true; } \
                       | sort)
 
           if [ -z "$targets" ]; then
