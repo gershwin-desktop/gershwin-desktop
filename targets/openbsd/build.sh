@@ -22,6 +22,10 @@
 # images and copies /dev, /etc, /var, /root, /home and /Local into memory
 # file systems (see resources/rc.live).
 #
+# The image boots from a CD and, written as it is to a USB stick, from there
+# too, each with BIOS and UEFI (see resources/usbboot.pl). It never uses swap,
+# neither on the medium nor on the disks of the machine.
+#
 # Environment:
 #   CHANNEL              rc | dev, infixed into the ISO name (unset: no infix)
 #   GERSHWIN_SYSTEM_TGZ  path of a prebuilt /System tarball (tar.gz)
@@ -340,7 +344,7 @@ EOF
 	fi
 }
 
-# --- iso: BIOS + UEFI bootable ISO 9660 image --------------------------------
+# --- iso: BIOS + UEFI bootable ISO 9660 image, for CD and USB stick ----------
 # Compile squashfuse on the build host as a static program: in the live
 # system it has to run before /usr, and with it every shared library, exists.
 build_squashfuse() {
@@ -418,6 +422,12 @@ stage_iso() {
 	    -o "$ISO" "$ROOT" \
 	    "usr=${_img}/empty" "System=${_img}/empty" \
 	    "usr.sqfs=${_img}/usr.sqfs" "System.sqfs=${_img}/System.sqfs"
+
+	# Boot sector, GPT and disk label, so that the same image also boots
+	# from a USB stick
+	cc -m32 -c -o "${WORKDIR}/usbmbr.o" "${RES}/usbmbr.S"
+	objcopy -O binary -j .text "${WORKDIR}/usbmbr.o" "${WORKDIR}/usbmbr.bin"
+	perl "${RES}/usbboot.pl" "$ISO" "${WORKDIR}/usbmbr.bin"
 	ls -l "$ISO"
 }
 
