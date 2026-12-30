@@ -89,6 +89,8 @@ static uint64_t bs_last;
 static lwp_t *bs_lwp;
 static struct vcons_screen *bs_scr;	/* the console, told not to draw */
 static u_int bs_repaints;
+static uint8_t *bs_ribits, *bs_rihwbits; /* what the early console draws to */
+static bool bs_own_fb;			/* fb is the one of a DRM driver */
 
 /* --- painting --- */
 
@@ -234,6 +236,21 @@ bs_damaged(void)
 	return false;
 }
 
+/*
+ * ../i915guard turns the early console away from the boot loader's frame
+ * buffer when the Intel driver is about to use that memory for other things.
+ * Then this must not draw there either, nor see damage in what the driver
+ * keeps there, until bs_follow() has found the new frame buffer.
+ */
+static bool
+bs_fb_gone(void)
+{
+	const struct rasops_info *ri = &x86_genfb_console_screen.scr_ri;
+
+	return !bs_own_fb &&
+	    (ri->ri_bits != bs_ribits || ri->ri_hwbits != bs_rihwbits);
+}
+
 /* The next picture, but not more than BS_STEPS a second. Any context. */
 static void
 bs_tick(void)
@@ -242,6 +259,10 @@ bs_tick(void)
 
 	if (!bs_running || atomic_swap_uint(&bs_busy, 1) != 0)
 		return;
+	if (bs_fb_gone()) {
+		atomic_store_release(&bs_busy, 0);
+		return;
+	}
 	now = cpu_counter();
 	freq = cpu_frequency(curcpu());
 	if (freq == 0)
@@ -272,7 +293,8 @@ bs_abort(void)
 	bs_active = false;
 	bs_cons->cn_putc = bs_putc_orig;
 	bs_cons->cn_pollc = bs_pollc_orig;
-	bs_fill(fb.grey[0]);
+	if (!bs_fb_gone())
+		bs_fill(fb.grey[0]);
 	if (bs_scr != NULL) {
 		SCREEN_ENABLE_DRAWING(bs_scr);
 		vcons_redraw_screen(bs_scr);
@@ -355,6 +377,7 @@ bs_follow(struct genfb_softc *sc)
 	while (atomic_swap_uint(&bs_busy, 1) != 0)
 		kpause("bsfb", false, 1, NULL);
 	fb = n;
+	bs_own_fb = true;
 	bs_paint();
 	atomic_store_release(&bs_busy, 0);
 }
@@ -504,6 +527,8 @@ bs_init(void)
 	/* the origin of the text area may be inside: centred text */
 	if (ri->ri_hworigbits != NULL)
 		fb.bits = ri->ri_hworigbits;
+	bs_ribits = ri->ri_bits;
+	bs_rihwbits = ri->ri_hwbits;
 	bs_set_format(&fb, ri);
 	bs_find_text();
 

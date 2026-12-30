@@ -42,6 +42,9 @@ GERSHWIN_SYSTEM="${GERSHWIN_SYSTEM:-}"
 # The boot splash, a kernel module for exactly this NetBSD release, built by
 # bootsplash/build.sh. Without it the ISO boots with text.
 BOOTSPLASH_KMOD="${BOOTSPLASH_KMOD:-$(cd "$(dirname "$0")" && pwd)/bootsplash/bootsplash.kmod}"
+# A kernel module against a hang with Intel graphics, built by
+# i915guard/build.sh. The ISO works without it, but not with all Intel chips.
+I915GUARD_KMOD="${I915GUARD_KMOD:-$(cd "$(dirname "$0")" && pwd)/i915guard/i915guard.kmod}"
 # A kernel module against a hang when X starts in BIOS mode, built by
 # mtrrsync/build.sh. The ISO works without it, but not reliably in BIOS mode.
 MTRRSYNC_KMOD="${MTRRSYNC_KMOD:-$(cd "$(dirname "$0")" && pwd)/mtrrsync/mtrrsync.kmod}"
@@ -448,7 +451,7 @@ make_usb_bootable() {
     # The partition both boot loaders take boot.cfg and the kernel from.
     rm -rf "${WORKDIR}/usbboot"
     mkdir -p "${WORKDIR}/usbboot"
-    for file in boot boot.cfg netbsd stage1.fs bootsplash.kmod; do
+    for file in boot boot.cfg netbsd stage1.fs bootsplash.kmod i915guard.kmod; do
         [ -f "${CD_ROOT}/${file}" ] || continue
         cp "${CD_ROOT}/${file}" "${WORKDIR}/usbboot/${file}"
     done
@@ -486,6 +489,13 @@ generate_iso() {
     else
         log "No boot splash: ${BOOTSPLASH_KMOD} does not exist"
         sed -i.orig -e '/without splash/d' -e 's/vesa [^;]*;//' -e 's/load \/bootsplash.kmod;//' "${CD_ROOT}/boot.cfg"
+        rm -f "${CD_ROOT}/boot.cfg.orig"
+    fi
+    if [ -s "${I915GUARD_KMOD}" ]; then
+        cp "${I915GUARD_KMOD}" "${CD_ROOT}/i915guard.kmod"
+    else
+        log "No i915guard: ${I915GUARD_KMOD} does not exist"
+        sed -i.orig -e 's/load \/i915guard.kmod;//' "${CD_ROOT}/boot.cfg"
         rm -f "${CD_ROOT}/boot.cfg.orig"
     fi
     echo "${ISO_NAME}" > "${CD_ROOT}/.iso"
