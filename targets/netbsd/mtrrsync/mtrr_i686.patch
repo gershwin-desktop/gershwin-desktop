@@ -1,0 +1,92 @@
+--- a/mtrr_i686.c
++++ b/mtrr_i686.c
+@@ -134,7 +134,9 @@
+ 	i686_mtrr_dump
+ };
+ 
+-static kcpuset_t *		mtrr_waiting;
++static kmutex_t			mtrr_lock;	/* one update at a time */
++static volatile u_int		mtrr_arrived;
++static volatile u_int		mtrr_round;
+ 
+ static uint64_t			i686_mtrr_cap;
+ 
+@@ -149,6 +151,31 @@
+ 		    (unsigned long long)rdmsr(mtrr_raw[i].msraddr));
+ }
+ 
++#ifdef MULTIPROCESSOR
++/*
++ * Wait until all running processors are here. The last one to arrive starts
++ * the next round, which lets the others go. No processor can miss that, however
++ * late it looks: the next round cannot end without it.
++ */
++static void
++i686_mtrr_barrier(void)
++{
++	const u_int round = mtrr_round;
++
++	membar_sync();
++	if (atomic_inc_uint_nv(&mtrr_arrived) ==
++	    kcpuset_countset(kcpuset_running)) {
++		mtrr_arrived = 0;
++		membar_sync();
++		mtrr_round = round + 1;
++	} else {
++		while (mtrr_round == round)
++			x86_pause();
++	}
++	membar_sync();
++}
++#endif
++
+ /*
+  * The Intel Archicture Software Developer's Manual volume 3 (systems
+  * programming) section 9.12.8 describes a simple 15-step process for
+@@ -184,10 +211,7 @@
+ 		/*
+ 		 * 3. Wait for all processors to reach this point.
+ 		 */
+-		kcpuset_atomic_set(mtrr_waiting, cpu_index(curcpu()));
+-		while (!kcpuset_match(mtrr_waiting, kcpuset_running)) {
+-			DELAY(10);
+-		}
++		i686_mtrr_barrier();
+ 	}
+ #endif
+ 
+@@ -282,10 +306,7 @@
+ 		/*
+ 		 * 14. Wait for all processors to reach this point.
+ 		 */
+-		kcpuset_atomic_clear(mtrr_waiting, cpu_index(curcpu()));
+-		while (!kcpuset_iszero(mtrr_waiting)) {
+-			DELAY(10);
+-		}
++		i686_mtrr_barrier();
+ 	}
+ #endif
+ 
+@@ -329,7 +350,7 @@
+ 	mtrr_dump("init mtrr");
+ #endif
+ 
+-	kcpuset_create(&mtrr_waiting, true);
++	mutex_init(&mtrr_lock, MUTEX_DEFAULT, IPL_NONE);
+ 
+ 	mtrr_fixed =
+ 	    kmem_zalloc(MTRR_I686_NFIXED_SOFT * sizeof(struct mtrr), KM_SLEEP);
+@@ -761,6 +782,7 @@
+ i686_mtrr_commit(void)
+ {
+ 
++	mutex_enter(&mtrr_lock);
+ 	i686_soft2raw();
+ 	kpreempt_disable();
+ #ifdef MULTIPROCESSOR
+@@ -768,4 +790,5 @@
+ #endif
+ 	i686_mtrr_reload(1);
+ 	kpreempt_enable();
++	mutex_exit(&mtrr_lock);
+ }
