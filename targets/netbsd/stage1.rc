@@ -32,7 +32,8 @@ mount -u -o rw /dev/md0a / || mount -u -w /
 
 # The medium can take a moment to attach (USB), so retry for a while. A CD
 # is cd0a; an image written to a USB stick or disk shows up as sdN/wdN/ldN
-# (partition d is the whole disk on amd64).
+# (partition d is the whole disk on amd64). Its number depends on the other
+# disks in the machine, so what counts is which one has our image on it.
 found=""
 try=0
 while [ -z "$found" ] && [ $try -lt 30 ]; do
