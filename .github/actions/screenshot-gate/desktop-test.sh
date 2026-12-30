@@ -16,10 +16,10 @@
 #                          Cmd+Shift+R must open the Run… dialog ("Type the
 #                          command to execute:")
 #   3. close everything  — Cmd+W a few times
-#   4. open About        — Cmd+Shift+R, type "uitest aboutcomputer", Enter. Where
-#                          that opens nothing (Menu owns About This Computer and
-#                          uitest has no such command): Cmd+Space, type "about
-#                          this", Enter, which picks it in Menu's search
+#   4. open About        — Cmd+Space, type "about this", Enter, which picks it in
+#                          Menu's search. Where the search does not list it (the
+#                          rc images, whose uitest opens it): Cmd+Shift+R, type
+#                          "uitest aboutcomputer", Enter
 #   5. About is up       — OCR must find "About This Computer" AND the menu bar
 #                          (it must still be present at capture time): "Filer",
 #                          or the clock at its right end while Menu's own About
@@ -36,7 +36,7 @@ SOCK=tests/mon.sock
 DESKTOP_DEADLINE=120
 ABOUT_DEADLINE=25
 CMD="${GATE_ABOUT_CMD:-uitest aboutcomputer}"            # run via the Run… dialog
-MODS="${GATE_CMD_MODS:-meta_l alt altgr meta_r ctrl}"    # GNUstep Command modifier — probed
+MODS="${GATE_CMD_MODS:-alt meta_l altgr meta_r ctrl}"    # GNUstep Command modifier — probed
 FLAVOR="${GATE_FLAVOR:-desktop}"                         # which flavor we're testing (from the caller workflow)
 SHOT="screenshot/gershwin-on-${FLAVOR}.png"              # the ONE published screenshot
 SOFT="${GATE_SOFT:-false}"                               # dev channel: don't block — publish anyway,
@@ -285,14 +285,29 @@ fi
 if [ -n "$MOD" ]; then
     echo "[desktop-test] 3/5 closing open windows (Cmd+W x5)"
     n=0; while [ "$n" -lt 5 ]; do mon "sendkey ${MOD}-w"; sleep 0.4; n=$((n + 1)); done
-
-    echo "[desktop-test] 4/5 opening About This Computer ($RUN_KEYS -> '$CMD')"
-    key esc
-    mon "sendkey $RUN_KEYS"; sleep 1
-    type_str "$CMD"
-    key ret
-    park   # get the mouse pointer out of the About window before we capture the frame
 fi
+
+search_about() {   # Menu's search (Cmd+Space) finds its menu items by title, the
+    # system menu's first, and Enter chooses the highlighted one. Keyboard only,
+    # like the rest of this gate. Fails when the search does not list About.
+    key esc
+    mon "sendkey ${MOD}-spc"; sleep 1.5
+    type_str "about this"; sleep 1.5
+    # Enter only once the result row is listed (the first search of a session
+    # takes a moment), and again while the box stays up.
+    n=0; listed=0
+    while [ "$n" -lt 8 ]; do
+        n=$((n + 1)); f="tests/search-$(printf '%03d' "$n").ppm"; dump "$f"
+        text=$(ocr "$f")
+        search_open "$text" || break
+        if has 'About[[:space:]]*This[[:space:]]*Computer' "$text"; then
+            echo "[desktop-test]   search lists About This Computer — Enter"
+            key ret; listed=1
+        fi
+        sleep 2
+    done
+    [ "$listed" -eq 1 ]
+}
 
 # --- 5. About This Computer up AND the menu bar STILL present -----------------
 # Require BOTH "About This Computer" and the menu bar in the SAME (final) frame.
@@ -301,32 +316,21 @@ fi
 # a menu-less screenshot, and a menu that dies after login must fail here.
 about=0; menu=0
 if [ -n "$MOD" ]; then
-    echo "[desktop-test] 5/5 verifying 'About This Computer' + menu bar (<= ${ABOUT_DEADLINE}s)"
-    wait_about about
-    if [ "$about" -ne 1 ]; then
-        # Where Menu owns About This Computer, uitest has no command for it and
-        # the Run… dialog opened nothing. Menu's search (Cmd+Space) finds its
-        # menu items by title, the system menu's first, and Enter chooses the
-        # highlighted one. Keyboard only, like the rest of this gate.
-        echo "[desktop-test]   no About window from '$CMD' — trying Menu's search (${MOD}-spc -> 'about this')"
-        key esc
-        mon "sendkey ${MOD}-spc"; sleep 1.5
-        type_str "about this"; sleep 1.5
-        # Enter only once the result row is listed (the first search of a
-        # session takes a moment), and again while the box stays up.
-        n=0
-        while [ "$n" -lt 8 ]; do
-            n=$((n + 1)); f="tests/search-$(printf '%03d' "$n").ppm"; dump "$f"
-            text=$(ocr "$f")
-            search_open "$text" || break
-            if has 'About[[:space:]]*This[[:space:]]*Computer' "$text"; then
-                echo "[desktop-test]   search lists About This Computer — Enter"
-                key ret
-            fi
-            sleep 2
-        done
-        park
+    echo "[desktop-test] 4/5 opening About This Computer (${MOD}-spc -> 'about this' in Menu's search)"
+    # Twice, as the first keys can come before Menu takes them.
+    if search_about || search_about; then
+        park   # get the pointer out of the About window before the frame is captured
+        echo "[desktop-test] 5/5 verifying 'About This Computer' + menu bar (<= ${ABOUT_DEADLINE}s)"
         wait_about about-search
+    fi
+    if [ "$about" -ne 1 ]; then
+        echo "[desktop-test]   no About window from Menu's search — trying the Run… dialog ($RUN_KEYS -> '$CMD')"
+        key esc
+        mon "sendkey $RUN_KEYS"; sleep 1
+        type_str "$CMD"
+        key ret
+        park
+        wait_about about
     fi
 fi
 
@@ -336,9 +340,9 @@ if [ "$about" -eq 1 ] && [ "$menu" -ne 1 ]; then
     gate_fail "menu bar missing" "About up but menu bar absent at capture (#98)"
 elif [ "$about" -ne 1 ]; then
     if [ -n "$MOD" ]; then
-        echo "[desktop-test]   no About window — neither '$CMD' in the Run… dialog (only images with Workspace have uitest,"
-        echo "[desktop-test]      or uitest is not on PATH) nor 'about this' in Menu's search opened one."
-        gate_fail "About window absent" "neither uitest nor Menu's search produced an About window"
+        echo "[desktop-test]   no About window — neither 'about this' in Menu's search nor '$CMD' in the Run… dialog"
+        echo "[desktop-test]      (only images with Workspace have uitest, or uitest is not on PATH) opened one."
+        gate_fail "About window absent" "neither Menu's search nor uitest produced an About window"
     else
         gate_fail "About window absent" "skipped — no Command modifier"
     fi
