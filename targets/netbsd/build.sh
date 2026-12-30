@@ -277,6 +277,10 @@ EOF
     sed -i.orig -e 's/^#screen\([ 	]*[1-4][ 	]\)/screen\1/' "${ROOT}/etc/wscons.conf"
     rm -f "${ROOT}/etc/wscons.conf.orig"
 
+    # Replaces the hostname above with the model of the computer.
+    mkdir -p "${ROOT}/etc/rc.conf.d"
+    install -m 644 "${HERE}/overlays/etc/rc.conf.d/network" "${ROOT}/etc/rc.conf.d/network"
+
     # The stock rc.d/root would unmount what stage1.rc mounted.
     cp "${HERE}/overlays/etc/rc.d/root" "${ROOT}/etc/rc.d/root"
     chmod 555 "${ROOT}/etc/rc.d/root"

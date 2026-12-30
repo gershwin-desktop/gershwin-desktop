@@ -1,0 +1,15 @@
+# Read by rc.d/network after rc.conf: name the computer after its model, as
+# the FreeBSD live system does ("Wyse 5070 Thin Client" becomes
+# Wyse-5070-Thin-Client). The name in rc.conf stays when the firmware names
+# no model, or when somebody has set another one there.
+if [ "$hostname" = gershwin ]; then
+	_model=$(sysctl -n machdep.dmi.system-product 2>/dev/null |
+	    sed -e 's/[^A-Za-z0-9][^A-Za-z0-9]*/-/g' -e 's/^-//' |
+	    cut -c1-63 | sed -e 's/-$//')
+	case "$_model" in
+	# What boards say whose maker did not fill in a name
+	""|[Tt]o-[Bb]e-[Ff]illed*|System-Product-Name|Default-string|None|Unknown) ;;
+	*)	hostname=$_model ;;
+	esac
+	unset _model
+fi
