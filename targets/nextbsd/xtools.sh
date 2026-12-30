@@ -20,8 +20,10 @@
 
 XTOOLS_QEMU=/usr/local/bin/qemu-aarch64-static
 XTOOLS_STASH="$WORK/xtools-stash"
-# The names the Gershwin build calls; they come from the llvm package.
-XTOOLS_CC="/usr/local/bin/clang /usr/local/bin/clang++"
+# The names the Gershwin build calls (CC=clang, CXX=clang++), from
+# NextBSD-toolchain. There cc and c++ are links to them, so they reach the
+# swapped compiler too, under their own names.
+XTOOLS_CC="/usr/bin/clang /usr/bin/clang++"
 
 # Whole-build setup: every chroot from step 5 on runs aarch64 binaries.
 xtools_qemu_enter() {
@@ -43,7 +45,9 @@ xtools_qemu_leave() {
 }
 
 # Swap the rootfs's clang for the VM's, for the Gershwin build only; the image
-# ships its own aarch64 clang (llvm package) untouched.
+# ships its own aarch64 clang (NextBSD-toolchain) untouched. The names are
+# links (clang -> clang-19, clang++ -> clang): mv moves the link itself and
+# puts it back afterwards.
 xtools_cc_enter() {
     # The VM's amd64 runtime linker and libraries, read-only; the rootfs's own
     # /lib and /usr/lib are aarch64.
