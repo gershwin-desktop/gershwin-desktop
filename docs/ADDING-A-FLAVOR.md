@@ -15,6 +15,7 @@ targets/<flavor>/            # the flavor's NATIVE live build + its config
   dev-<flavor>.yml           # dev channel (builds `dev` source branches)
 .github/actions/
   free-disk/                 # reclaim runner disk for a ~2 GB ISO
+  update-information/        # write into the ISO where its updates are published
   screenshot-gate/           # boot the ISO in QEMU, OCR the desktop, screenshot it
   publish-continuous/        # roll the ISO + screenshot into the release, prune old
 ```
@@ -107,6 +108,9 @@ the container choice barely affects build time.
      another flavor's edit or a README-only change).
    - the gate step's `flavor:` input, and `publish-continuous`'s
      `tag: <flavor>-<channel>` and `title: <Display> (<channel>)`.
+   - `update-information`'s `tag:`, the same as `publish-continuous`'s. It runs
+     at the end of the build, once the ISO has its final name, so that the gate
+     boots exactly what is published.
    - **rc** sets `CHANNEL=rc`; **dev** sets `CHANNEL=dev`, resolves the
      gershwin-developer ref (`dev` if it exists, else `main`) and passes
      `GERSHWIN_REF` + `GERSHWIN_BRANCH=dev`. How these are injected depends on the

@@ -69,6 +69,12 @@ jobs:
             mkdir -p out
             cp /usr/local/freebsd-build/iso/*.iso out/
 
+      # AppImageUpdate can then update the ISO.
+      - uses: ./.github/actions/update-information
+        with:
+          iso-dir: out
+          tag: freebsd-dev
+
       - uses: actions/upload-artifact@v4
         with:
           name: gershwin-freebsd-amd64

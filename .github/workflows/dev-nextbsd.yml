@@ -89,6 +89,12 @@ jobs:
             mkdir -p out
             mv /usr/local/gon-build/iso/*.iso out/
 
+      # AppImageUpdate can then update the ISO.
+      - uses: ./.github/actions/update-information
+        with:
+          iso-dir: out
+          tag: nextbsd-dev
+
       # The whole boot -> greeter -> admin login -> desktop-render gate lives in
       # the shared action. It observes the Gershwin greeter/desktop from outside
       # the guest, so it is identical for every flavor (init-agnostic). On the dev

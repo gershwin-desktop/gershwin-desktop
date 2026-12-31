@@ -103,6 +103,12 @@ jobs:
           [ "$size" -lt 2147483648 ] || { echo "::error::${iso[0]} is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }
           ls -lh
 
+      # AppImageUpdate can then update the ISO.
+      - uses: ./.github/actions/update-information
+        with:
+          iso-dir: out
+          tag: nextbsd-aarch64-rc
+
       - uses: actions/upload-artifact@v4
         with:
           name: gershwin-nextbsd-rpi5

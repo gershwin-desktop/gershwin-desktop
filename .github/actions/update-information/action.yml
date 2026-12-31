@@ -1,0 +1,30 @@
+name: update-information
+description: >
+  Write into an ISO where newer versions of it are published, the way an
+  AppImage carries it, so that AppImageUpdate can update the ISO. Call it as
+  soon as the ISO has its final name, before the ISO is booted and published:
+  what is tested is then what is published, and the .zsync file matches.
+
+inputs:
+  iso-dir:
+    description: Directory containing the one ISO to write to.
+    required: false
+    default: out
+  tag:
+    description: Tag of the rolling release the ISO is published on (e.g. debian-dev).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write the update information into the ISO
+      shell: bash
+      env:
+        ISO_DIR: ${{ inputs.iso-dir }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        isos=("$ISO_DIR"/*.iso)
+        [ ${#isos[@]} -eq 1 ] || { echo "::error::expected one .iso in $ISO_DIR, got: ${isos[*]}"; exit 1; }
+        sh "$GITHUB_ACTION_PATH/embed.sh" "${isos[0]}" "$GITHUB_REPOSITORY" "$TAG"

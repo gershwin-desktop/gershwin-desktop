@@ -43,6 +43,12 @@ jobs:
           sudo chown "$(id -u):$(id -g)" out/*.iso
           ls -lh out/
 
+      # AppImageUpdate can then update the ISO.
+      - uses: ./.github/actions/update-information
+        with:
+          iso-dir: out
+          tag: devuan-rc
+
       - uses: actions/upload-artifact@v4
         with:
           name: gershwin-devuan-amd64

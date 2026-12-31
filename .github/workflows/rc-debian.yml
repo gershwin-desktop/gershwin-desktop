@@ -61,6 +61,12 @@ jobs:
           cp "$out_name" "$GITHUB_WORKSPACE/out/"
           ls -lh "$GITHUB_WORKSPACE/out/"
 
+      # AppImageUpdate can then update the ISO.
+      - uses: ./.github/actions/update-information
+        with:
+          iso-dir: out
+          tag: debian-rc
+
       - uses: actions/upload-artifact@v4
         with:
           name: gershwin-debian-amd64

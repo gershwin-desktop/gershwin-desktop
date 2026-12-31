@@ -100,6 +100,12 @@ jobs:
             exit 1
           fi
 
+      # AppImageUpdate can then update the ISO.
+      - uses: ./.github/actions/update-information
+        with:
+          iso-dir: dist-iso
+          tag: archlinux-rc
+
       - uses: actions/upload-artifact@v4
         with:
           name: gershwin-archlinux-x86_64
