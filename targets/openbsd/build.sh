@@ -281,17 +281,22 @@ stage_packages() {
 
 # --- gershwin: prebuilt /System, or compile ----------------------------------
 stage_gershwin() {
+	# /Developer holds the sources, as in the images of the other systems.
+	# --depth 1 and SHALLOW=1: the image keeps the sources but not their git
+	# history, which is several hundred MB nobody on a live system reads.
+	log "Cloning the Gershwin sources (gershwin-developer ${GERSHWIN_REF})"
+	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' pkg_add -I git"
+	in_root "rm -rf /Developer && git clone --depth 1 -b '${GERSHWIN_REF}' https://github.com/gershwin-desktop/gershwin-developer.git /Developer"
 	if [ -n "$GERSHWIN_SYSTEM_TGZ" ]; then
+		in_root "SHALLOW=1 PINNED=1 BRANCH='${GERSHWIN_BRANCH}' /Developer/Library/Scripts/checkout.sh"
 		log "Installing the prebuilt Gershwin system from $GERSHWIN_SYSTEM_TGZ"
 		rm -rf "${ROOT}/System"
 		tar -xzpf "$GERSHWIN_SYSTEM_TGZ" -C "$ROOT"
 		chown -R root:wheel "${ROOT}/System"
 	else
 		log "Compiling Gershwin (ref ${GERSHWIN_REF}); this takes a long time"
-		in_root "http_proxy='${http_proxy:-}' pkg_add -I git"
-		in_root "rm -rf /Developer && git clone -b '${GERSHWIN_REF}' https://github.com/gershwin-desktop/gershwin-developer.git /Developer"
 		in_root "/Developer/Library/Scripts/bootstrap.sh"
-		in_root "BRANCH='${GERSHWIN_BRANCH}' /Developer/Library/Scripts/checkout.sh"
+		in_root "SHALLOW=1 PINNED=1 BRANCH='${GERSHWIN_BRANCH}' /Developer/Library/Scripts/checkout.sh"
 		in_root "cd /Developer && make install"
 	fi
 	[ -x "${ROOT}/System/Library/Tools/LoginWindow" ] ||
@@ -436,7 +441,7 @@ EOF
 	# Nothing can be relinked on a read-only system, and the installer
 	# leftovers are not needed
 	rm -rf "${ROOT}/usr/share/relink" "${ROOT}/var/sysmerge" "${ROOT}/etc/rc.firsttime"
-	rm -rf "${ROOT}/tmp/"* "${ROOT}/var/tmp/"* "${ROOT}/Developer"
+	rm -rf "${ROOT}/tmp/"* "${ROOT}/var/tmp/"*
 	rm -f "${ROOT}/var/run/LoginWindow.autologin"
 	mkdir -p "${ROOT}/Volumes" "${ROOT}/Network"
 
@@ -486,13 +491,13 @@ stage_iso() {
 	# One FUSE device per mounted image; MAKEDEV all creates only fuse0
 	[ -e "${ROOT}/dev/fuse1" ] || mknod -m 600 "${ROOT}/dev/fuse1" c 92 1
 
-	# /usr, /usr/local and /System go on the medium as compressed images, and
-	# /usr and /System as empty directories to mount them on. The mount points
-	# below /usr have to be in its image.
+	# /usr, /usr/local, /System and /Developer go on the medium as compressed
+	# images, and /usr, /System and /Developer as empty directories to mount
+	# them on. The mount points below /usr have to be in its image.
 	_img="${WORKDIR}/img"
 	rm -rf "$_img"
 	mkdir -p "${_img}/empty"
-	for _d in usr usr/local System; do
+	for _d in usr usr/local System Developer; do
 		log "Compressing /${_d}"
 		_sqfs="${_img}/${_d##*/}.sqfs"
 		set --
@@ -543,11 +548,12 @@ stage_iso() {
 	    -R -l -d -N -relaxed-filenames -V GERSHWIN -A "Gershwin on OpenBSD ${REL}" \
 	    -b cdbr -no-emul-boot -c boot.catalog \
 	    -eltorito-alt-boot -e eficdboot -no-emul-boot \
-	    -graft-points -m "${ROOT}/usr" -m "${ROOT}/System" \
+	    -graft-points -m "${ROOT}/usr" -m "${ROOT}/System" -m "${ROOT}/Developer" \
 	    -o "$ISO" "$ROOT" \
 	    "firmware=${ROOT}/etc/firmware" \
-	    "usr=${_img}/empty" "System=${_img}/empty" \
+	    "usr=${_img}/empty" "System=${_img}/empty" "Developer=${_img}/empty" \
 	    "usr.sqfs=${_img}/usr.sqfs" "System.sqfs=${_img}/System.sqfs" \
+	    "Developer.sqfs=${_img}/Developer.sqfs" \
 	    "local.sqfs=${_img}/local.sqfs" "local.list=${_img}/local.list"
 
 	# Boot sector, GPT and disk label, so that the same image also boots

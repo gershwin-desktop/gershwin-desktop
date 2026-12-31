@@ -2,8 +2,8 @@
 # its "umount -a", before anything is written.
 #
 # The root file system is the read-only ISO 9660 file system of the boot
-# medium, mounted directly by the stock GENERIC.MP kernel. /usr and /System
-# are compressed squashfs images on it. The OpenBSD kernel has no compressed
+# medium, mounted directly by the stock GENERIC.MP kernel. /usr, /System and
+# /Developer (the sources) are compressed squashfs images on it. The OpenBSD kernel has no compressed
 # file system, so they are mounted through FUSE by /sbin/squashfuse, a static
 # program. Everything that has to be writable is copied into memory file
 # systems, before the rest of /etc/rc runs. /usr and /System stay read-only,
@@ -19,6 +19,7 @@ if [ ! -x /usr/bin/grep ]; then
 	squashfuse -o allow_other /usr.sqfs /usr
 	squashfuse -o allow_other /local.sqfs /usr/.local
 	squashfuse -o allow_other /System.sqfs /System
+	squashfuse -o allow_other /Developer.sqfs /Developer
 fi
 
 if ! mount | grep -q ' on /tmp type mfs'; then
