@@ -19,7 +19,8 @@
 #
 # Every directory that holds a certain amount, with all that is in it, starts at
 # a cluster of its own. mkuzip compresses each <cluster> bytes by themselves, so
-# a change stays within the directory it was made in. That needs the <makefs> of
+# a change stays within the directory it was made in. Without this, one file that
+# grows changes every cluster behind it. That needs the <makefs> of
 # makefs/build.sh.
 set -eu
 
@@ -28,6 +29,9 @@ IMAGE=$2
 SINCE=$3
 MAKEFS=$4
 CLUSTER=$5
+# From how many bytes on a directory starts at a cluster. Less to download with
+# every step down: 24 MB with 4 MB, 14 with 1 MB, 11 with 256 KB. Below that the
+# gaps grow and nothing is gained.
 ALIGN_FROM=262144
 MANIFEST=$IMAGE.mtree
 
@@ -80,8 +84,10 @@ LC_ALL=C sort -o "$MANIFEST.keyed" "$MANIFEST.keyed"
 rm "$MANIFEST.unsorted" "$MANIFEST.keyed"
 
 # By default the size of the image and the number of inodes follow from the
-# contents, and with them the place of everything. The free space this leaves
-# is empty and takes no room in the compressed image.
+# contents, and with them the place of everything: one more file could move all
+# others. So the size is rounded up (-R) and the bytes per inode are given
+# (density), which also leaves inodes for the gaps the alignment makes in their
+# numbers. The free space is empty and takes no room in the compressed image.
 "$MAKEFS" -t ffs -B little -R 256m \
     -o version=2,label=NBROOT,density=16384,align="$CLUSTER" \
     "$IMAGE" "$MANIFEST"

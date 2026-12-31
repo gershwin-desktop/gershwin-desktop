@@ -1,6 +1,6 @@
 --- a/usr.sbin/makefs/ffs/ffs_alloc.c
 +++ b/usr.sbin/makefs/ffs/ffs_alloc.c
-@@ -66,6 +66,86 @@
+@@ -66,6 +66,87 @@
  static int32_t ffs_mapsearch(struct fs *, struct cg *, daddr_t, int);
  
  /*
@@ -58,7 +58,8 @@
 +/*
 + * Go on at the next multiple of `align' bytes in the image. The gap stays
 + * empty. From here on the file system is filled strictly in order, whatever
-+ * cylinder group an inode is in.
++ * cylinder group an inode is in: a file that went into a hole further up would
++ * change the contents there, and leave everything behind it in another place.
 + */
 +void
 +ffs_align(struct inode *ip, int align)
@@ -87,7 +88,7 @@
   * Allocate a block in the file system.
   * 
   * The size of the requested block is given, which must be some
-@@ -101,12 +181,16 @@
+@@ -101,12 +182,16 @@
  		goto nospace;
  	if (bpref >= fs->fs_size)
  		bpref = 0;
@@ -135,12 +136,14 @@
  		if (node->type == S_IFDIR)
  			ffs_size_dir(node->child, fsopts);
  	}
-@@ -731,6 +735,38 @@
+@@ -731,6 +735,42 @@
  		    (long long)fsopts->size, (long long)fsopts->inodes);
  }
  
 +/*
 + * With aligned directories, an inode stays the same as long as its number does.
++ * With random numbers, no block of inodes would be the same in two images of
++ * the same files.
 + */
 +static uint32_t
 +ffs_gen(const ffs_opt_t *ffs_opts, uint32_t ino)
@@ -152,7 +155,9 @@
 +/*
 + * Start the directory `root' at a boundary of the image, and its inodes at a
 + * block of their own, so that both stay in place when what comes before them
-+ * grows or shrinks a little.
++ * grows or shrinks a little. A directory contains the inode numbers of its
++ * files, so other numbers would mean other contents. What is the same in two
++ * images need not be downloaded again to get from one to the other.
 + */
 +static void
 +ffs_align_dir(fsnode *root, fsinfo_t *fsopts)
@@ -174,7 +179,7 @@
  static void *
  ffs_build_dinode1(struct ufs1_dinode *dinp, dirbuf_t *dbufp, fsnode *cur,
  		 fsnode *root, fsinfo_t *fsopts)
-@@ -745,7 +781,7 @@
+@@ -745,7 +785,7 @@
  	dinp->di_nlink = cur->inode->nlink;
  	dinp->di_size = cur->inode->st.st_size;
  	dinp->di_flags = FSINODE_ST_FLAGS(*cur->inode);
@@ -183,7 +188,7 @@
  	dinp->di_uid = cur->inode->st.st_uid;
  	dinp->di_gid = cur->inode->st.st_gid;
  
-@@ -792,7 +828,7 @@
+@@ -792,7 +832,7 @@
  	dinp->di_nlink = cur->inode->nlink;
  	dinp->di_size = cur->inode->st.st_size;
  	dinp->di_flags = FSINODE_ST_FLAGS(*cur->inode);
@@ -192,7 +197,7 @@
  	dinp->di_uid = cur->inode->st.st_uid;
  	dinp->di_gid = cur->inode->st.st_gid;
  
-@@ -852,6 +888,7 @@
+@@ -852,6 +892,7 @@
  	assert(ffs_opts != NULL);
  
  	(void)memset(&dirbuf, 0, sizeof(dirbuf));
@@ -200,7 +205,7 @@
  
  	if (debug & DEBUG_FS_POPULATE)
  		printf("ffs_populate_dir: PASS 1  dir %s node %p\n", dir, root);
-@@ -1169,6 +1206,9 @@
+@@ -1169,6 +1210,9 @@
  	assert (ffs_opts != NULL);
  
  	fs = (struct fs *)fsopts->superblock;
@@ -210,7 +215,7 @@
  	cg = ino_to_cg(fs, ino);
  	cgino = ino % fs->fs_ipg;
  	if (debug & DEBUG_FS_WRITE_INODE)
-@@ -1213,7 +1253,8 @@
+@@ -1213,7 +1257,8 @@
  		memset(buf, 0, fs->fs_bsize);
  		dip = (struct ufs2_dinode *)buf;
  		for (i = 0; i < INOPB(fs); i++) {

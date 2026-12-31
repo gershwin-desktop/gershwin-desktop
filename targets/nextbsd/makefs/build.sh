@@ -7,7 +7,10 @@
 # build.sh -- builds FreeBSD's makefs with align.patch, which adds
 # "-o align=<bytes>": a directory with "tags=align" in the manifest starts at a
 # multiple of that, with a gap before it. A directory then stays where it is
-# in the image when something in front of it changes, see ../rootfs-image.sh.
+# in the image when something in front of it changes, so that zsync does not
+# have to download it again, see ../rootfs-image.sh. makefs has no option for
+# this: it fills every hole it finds, takes inode numbers one after the other,
+# which directories contain, and puts random numbers in the inodes.
 #
 # usage: build.sh <usr/src of FreeBSD, changed by this> <makefs to write>
 #

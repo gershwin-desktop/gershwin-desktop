@@ -297,6 +297,8 @@ save_base() {
     cp "$BASE_PKGS" "$BASE_SNAPSHOT_DIR/base-packages.txt"
     echo "$BASE_FINISHED" > "$BASE_SNAPSHOT_DIR/base-finished.txt"
     # Not part of the base: new here too, as in the builds that start from it.
+    # Otherwise these files would be in another place of the image than in the
+    # next build, and zsync would have to download them again.
     # The names of the repositories have no blanks.
     find $_left_out -type f -exec touch {} +
     # Last, and by its final name only when complete: it makes the snapshot.
@@ -409,8 +411,9 @@ in_developer() {   # runs $1 in the /Developer of the rootfs
         cd /Developer
         $1"
 }
-# Everything newer than BASE_FINISHED may differ in the next build, see
-# rootfs-image.sh.
+# Everything newer than BASE_FINISHED may differ in the next build. The time is
+# noted because rootfs-image.sh puts those files last in the image, where they do
+# not move the others: that keeps updates with zsync small.
 [ -n "$BASE_RESTORED" ] || BASE_FINISHED=$(date +%s)
 CHECKOUT="SHALLOW=1 BRANCH=$GERSHWIN_BRANCH sh Library/Scripts/checkout.sh"
 if [ -z "$BASE_SNAPSHOT_DIR" ]; then
@@ -589,7 +592,15 @@ tar -xf "$FREEBSD_PARTS" -C "$SRC"
 echo "==> building makefs"
 sh "$CWD/makefs/build.sh" "$SRC/usr/src" "$WORK/makefs"
 
-# How much of the file system mkuzip compresses at a time, see below.
+# From here to mkuzip, the image is made so that most of it is the same as in the
+# build before: people update an ISO with zsync, which downloads only the parts
+# they do not have. Written in the order of the names, 63 MB of changed files
+# cost 735 of 969 MB, because they moved all others and every compressed cluster
+# came out different. So rootfs-image.sh sorts the files by age and starts
+# directories at a cluster, and nothing here may depend on chance or on the
+# time. How it was measured: https://github.com/probonopd/deltaupdates
+#
+# CLUSTER is how much of the file system mkuzip compresses at a time, see below.
 CLUSTER=1015808
 sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED" \
     "$WORK/makefs" "$CLUSTER"
@@ -805,6 +816,10 @@ vfs.root.mountfrom="ufs:/dev/md0"
 LIVEEOF
 cp "$WORK/rootfs.uzip" "$ISOROOT/rootfs.uzip"
 
+# The ISO itself needs no order or alignment for zsync: it stores files as they
+# are, from a sector of 2048 bytes, the block size of the .zsync file, and all of
+# them but rootfs.uzip are the same from build to build.
+#
 # The stock release scripts of FreeBSD (matching the base version), exactly as
 # nextbsd-redux/nextbsd does — the full tree resolves mkisoimages.sh's relative
 # sources (scripts/tools.subr, tools/boot/install-boot.sh).
