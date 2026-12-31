@@ -200,7 +200,17 @@
  
  	if (debug & DEBUG_FS_POPULATE)
  		printf("ffs_populate_dir: PASS 1  dir %s node %p\n", dir, root);
-@@ -1213,7 +1250,8 @@
+@@ -1169,6 +1206,9 @@
+ 	assert (ffs_opts != NULL);
+ 
+ 	fs = (struct fs *)fsopts->superblock;
++	if (ino >= (uint64_t)fs->fs_ncg * fs->fs_ipg)
++		errx(1, "ffs_write_inode: no inode %u, use a lower density",
++		    ino);
+ 	cg = ino_to_cg(fs, ino);
+ 	cgino = ino % fs->fs_ipg;
+ 	if (debug & DEBUG_FS_WRITE_INODE)
+@@ -1213,7 +1253,8 @@
  		memset(buf, 0, fs->fs_bsize);
  		dip = (struct ufs2_dinode *)buf;
  		for (i = 0; i < INOPB(fs); i++) {
