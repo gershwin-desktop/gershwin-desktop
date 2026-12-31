@@ -69,7 +69,7 @@ EOF
 #
 # Read-write root: unlike the live ISO there is no union overlay, so it needs
 # room to write into, about 1.5 GB until it is grown to fill the card. Much of
-# that are the gaps before the directories, which are free. 3584m (-m, at least)
+# that are the gaps before the directories, which are free. 3584m (-M, at least)
 # is the most that still fits a 4 GB card with the boot partition.
 #
 # 1 MiB is from where on a directory starts at a boundary. With 4 MiB, 41 MB
@@ -77,14 +77,17 @@ EOF
 # 1 MiB there would be so many gaps that the image no longer fits that card.
 echo "==> rpi5: makefs ffs (read-write root)"
 sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.ufs" "$BASE_FINISHED" \
-    "$WORK/makefs" "$ALIGN" 1048576 -m 3584m -o label=ROOTFS,softupdates=1
+    "$WORK/makefs" "$ALIGN" 1048576 -M 3584m -o label=ROOTFS,softupdates=1
 # makefs is a patched one, and this file system is written to for years.
 _md=$(mdconfig -a -t vnode -o readonly -f "$WORK/rootfs.ufs")
 _fsck=$(fsck_ffs -fn "/dev/$_md" 2>&1) && _rc=0 || _rc=$?
 mdconfig -d -u "$_md"
 echo "$_fsck"
-# With -n, fsck answers "no" to each repair it would make.
-if [ "$_rc" -ne 0 ] || echo "$_fsck" | grep -q '? no'; then
+# With -n, fsck answers "no" to each repair it would make. One question is not
+# about a repair: directories can note their depth, which makefs leaves out and
+# newfs does not.
+if [ "$_rc" -ne 0 ] || echo "$_fsck" | grep '? no' \
+    | grep -qv '^UPDATE FILESYSTEM TO TRACK DIRECTORY DEPTH?'; then
     echo "ERROR: fsck_ffs finds fault with rootfs.ufs" >&2
     exit 1
 fi
