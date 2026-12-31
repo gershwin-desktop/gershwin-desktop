@@ -47,7 +47,9 @@ objects_of() {
 
 {
     echo "$ARCH $BRANCH"
-    cat "$HERE/build.sh" "$HERE/ccache.sh" "$HERE/makefs/build.sh"
+    # Without comments: a new base takes long, and all its files are new to
+    # those who update with zsync.
+    sed '/^[[:space:]]*#/d' "$HERE/build.sh" "$HERE/ccache.sh" "$HERE/makefs/build.sh"
     curl -fsSL "https://github.com/nextbsd-redux/nextbsd-pkg/releases/download/continuous-$ARCH/packagesite.pkg"
     commit_of https://github.com/nextbsd-redux/nextbsd-overlays
     objects_of "$GERSHWIN/gershwin-developer.git" "$DEVELOPER_REF" \

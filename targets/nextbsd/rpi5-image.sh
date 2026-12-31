@@ -63,6 +63,12 @@ EOF
 # Read-write root: unlike the live ISO there is no union overlay, so it gets
 # room to write into. TRIM lets the card's flash translation layer reuse freed
 # blocks; makefs cannot set the flag, tunefs can on the image file.
+#
+# This image is not made for small updates with zsync yet, unlike the ISO: the
+# files are in the order of their names, so one that grows moves all behind it.
+# rootfs-image.sh cannot be used as it is. It marks the gaps before aligned
+# directories as used, which does no harm in the read-only ISO, but here they
+# would be lost to the user, and fsck would find fault with them.
 echo "==> rpi5: makefs ffs (read-write root, +1.5G headroom)"
 makefs -t ffs -B little -o version=2,label=ROOTFS,softupdates=1 -b 1500m \
     "$WORK/rootfs.ufs" "$ROOTFS"

@@ -92,6 +92,10 @@ jobs:
       # and deflate would exceed GitHub's 2 GiB asset limit. -9 although it
       # takes about 14 minutes: -6 saved 5 of them but grew the image by
       # more than 100 MB.
+      # xz -T0 compresses 192 MB at a time, and a change makes all that follows in
+      # these 192 MB different. zsync has much to download therefore. Smaller
+      # blocks (--block-size) only help once the files in the image keep their
+      # place, see targets/nextbsd/rpi5-image.sh.
       - name: Recompress the image to .img.xz
         run: |
           set -euo pipefail
