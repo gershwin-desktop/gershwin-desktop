@@ -336,14 +336,13 @@ stage_configure() {
 
 	# The built-in admin account (no password), as dscli creates it elsewhere.
 	# OpenBSD has no name service switch, so it is a real passwd entry too.
+	mkdir -p "${ROOT}/Local/Users/admin" "${ROOT}/Local/Library/Preferences"
 	in_root "groupinfo -e admin || groupadd -g 5000 admin"
 	in_root "userinfo -e admin || useradd -u 5000 -g admin -G wheel,operator -c Administrator -d /Local/Users/admin -s /bin/sh -p '' admin"
-	# dscli init writes the directory plists; on OpenBSD it stops with an
-	# error after that, at the sudoers step it has no rule for
-	in_root ". /System/Library/Makefiles/GNUstep.sh && dscli init" || true
+	# dscli init writes the directory plists and the sudoers file below
+	in_root ". /System/Library/Makefiles/GNUstep.sh && dscli init"
 	[ -f "${ROOT}/Local/Library/DirectoryServices/Users.plist" ] ||
 	    { echo "dscli init did not create the directory" >&2; exit 1; }
-	mkdir -p "${ROOT}/Local/Users/admin" "${ROOT}/Local/Library/Preferences"
 	chown 5000:5000 "${ROOT}/Local/Users/admin"
 	cat >"${ROOT}/Local/Library/Preferences/LoginWindow.plist" <<'EOF'
 {
@@ -353,8 +352,9 @@ stage_configure() {
 EOF
 	echo "permit nopass keepenv :admin" >"${ROOT}/etc/doas.conf"
 
-	# The same for sudo. The file is the one that dscli init writes on other
-	# systems; like there, sudo finds the Gershwin tools and their libraries.
+	# The same for sudo: the live system's admin has no password, so the file
+	# dscli init wrote is replaced by one that asks for none; like dscli's,
+	# it lets sudo find the Gershwin tools and their libraries.
 	[ -u "${ROOT}/usr/local/bin/sudo" ] ||
 	    { echo "sudo is not installed: is it in ${OSSUPPORT_URL}?" >&2; exit 1; }
 	mkdir -p "${ROOT}/etc/sudoers.d"
