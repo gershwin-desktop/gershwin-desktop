@@ -1,6 +1,14 @@
 --- a/usr.sbin/makefs/ffs/ffs_alloc.c
 +++ b/usr.sbin/makefs/ffs/ffs_alloc.c
-@@ -66,6 +66,87 @@
+@@ -46,6 +46,7 @@
+ 
+ #include <errno.h>
+ #include <stdint.h>
++#include <util.h>
+ 
+ #include "makefs.h"
+ 
+@@ -66,6 +67,127 @@
  static int32_t ffs_mapsearch(struct fs *, struct cg *, daddr_t, int);
  
  /*
@@ -9,9 +17,27 @@
 + */
 +static daddr_t ffs_end, ffs_closed;
 +
++/* What ffs_close() has marked as used: pieces of up to a block. */
++static struct ffs_gap {
++	daddr_t	bno;
++	int	frags;
++} *ffs_gaps;
++static size_t ffs_ngaps;
++
++static void
++ffs_add_gap(daddr_t bno, int frags)
++{
++
++	if (ffs_ngaps % 1024 == 0)
++		ffs_gaps = erealloc(ffs_gaps,
++		    (ffs_ngaps + 1024) * sizeof(*ffs_gaps));
++	ffs_gaps[ffs_ngaps].bno = bno;
++	ffs_gaps[ffs_ngaps++].frags = frags;
++}
++
 +/*
-+ * Mark what is still free from fragment `from' to `to' as used. Both are in the
-+ * same cylinder group and at the start of a block.
++ * Mark what is still free from fragment `from' to `to' as used, so that no file
++ * gets there. Both are in the same cylinder group and at the start of a block.
 + */
 +static void
 +ffs_close(struct inode *ip, daddr_t from, daddr_t to)
@@ -23,7 +49,7 @@
 +	struct m_buf *bp;
 +	u_int8_t *map;
 +	int32_t bno, end;
-+	int blk, i;
++	int blk, first, i;
 +
 +	if (bread((void *)ip->i_devvp, fsbtodb(fs, cgtod(fs, cg)),
 +	    (int)fs->fs_cgsize, NULL, &bp) != 0)
@@ -38,13 +64,19 @@
 +			ufs_add32(cgp->cg_cs.cs_nbfree, -1, needswap);
 +			fs->fs_cstotal.cs_nbfree--;
 +			fs->fs_cs(fs, cg).cs_nbfree--;
++			ffs_add_gap(cgbase(fs, cg) + bno, fs->fs_frag);
 +			continue;
 +		}
 +		blk = blkmap(fs, map, bno);
 +		ffs_fragacct_swap(fs, blk, cgp->cg_frsum, -1, needswap);
-+		for (i = 0; i < fs->fs_frag; i++) {
-+			if (isclr(map, bno + i))
++		for (first = i = 0; i < fs->fs_frag; i++) {
++			if (isclr(map, bno + i)) {
++				first = i + 1;
 +				continue;
++			}
++			if (i + 1 == fs->fs_frag || isclr(map, bno + i + 1))
++				ffs_add_gap(cgbase(fs, cg) + bno + first,
++				    i + 1 - first);
 +			clrbit(map, bno + i);
 +			ufs_add32(cgp->cg_cs.cs_nffree, -1, needswap);
 +			fs->fs_cstotal.cs_nffree--;
@@ -85,10 +117,26 @@
 +}
 +
 +/*
++ * All files are written: free the gaps again. They belong to whoever writes to
++ * the file system later, and fsck wants everything that is used to have an
++ * owner.
++ */
++void
++ffs_open_gaps(struct inode *ip)
++{
++	size_t i;
++
++	for (i = 0; i < ffs_ngaps; i++)
++		ffs_blkfree(ip, ffs_gaps[i].bno,
++		    (long)ffs_gaps[i].frags * ip->i_fs->fs_fsize);
++	ffs_ngaps = 0;
++}
++
++/*
   * Allocate a block in the file system.
   * 
   * The size of the requested block is given, which must be some
-@@ -101,12 +182,16 @@
+@@ -101,12 +223,16 @@
  		goto nospace;
  	if (bpref >= fs->fs_size)
  		bpref = 0;
@@ -108,11 +156,12 @@
  		else
 --- a/usr.sbin/makefs/ffs/ffs_extern.h
 +++ b/usr.sbin/makefs/ffs/ffs_extern.h
-@@ -53,6 +53,7 @@
+@@ -53,6 +53,8 @@
  daddr_t ffs_blkpref_ufs1(struct inode *, daddr_t, int, int32_t *);
  daddr_t ffs_blkpref_ufs2(struct inode *, daddr_t, int, int64_t *);
  void ffs_blkfree(struct inode *, daddr_t, long);
 +void ffs_align(struct inode *, int);
++void ffs_open_gaps(struct inode *);
  void ffs_clusteracct(struct fs *, struct cg *, int32_t, int);
  
  	/* ffs_balloc.c */
@@ -127,7 +176,28 @@
  	    { .name = NULL }
  	};
  
-@@ -718,6 +720,8 @@
+@@ -253,6 +255,8 @@
+ {
+ 	struct fs	*superblock;
+ 	struct timeval	start;
++	struct inode	in;
++	struct m_vnode	vp = { fsopts, NULL };
+ 
+ 	assert(image != NULL);
+ 	assert(dir != NULL);
+@@ -294,6 +298,11 @@
+ 		errx(1, "Image file `%s' not populated.", image);
+ 	TIMER_RESULTS(start, "ffs_populate_dir");
+ 
++	memset(&in, 0, sizeof(in));
++	in.i_fs = (struct fs *)fsopts->superblock;
++	in.i_devvp = (void *)&vp;
++	ffs_open_gaps(&in);
++
+ 		/* ensure no outstanding buffers remain */
+ 	if (debug & DEBUG_FS_MAKEFS)
+ 		bcleanup();
+@@ -718,6 +727,8 @@
  					ffs_add_size(fsopts, slen);
  			}
  		}
@@ -136,7 +206,7 @@
  		if (node->type == S_IFDIR)
  			ffs_size_dir(node->child, fsopts);
  	}
-@@ -731,6 +735,42 @@
+@@ -731,6 +742,42 @@
  		    (long long)fsopts->size, (long long)fsopts->inodes);
  }
  
@@ -179,7 +249,7 @@
  static void *
  ffs_build_dinode1(struct ufs1_dinode *dinp, dirbuf_t *dbufp, fsnode *cur,
  		 fsnode *root, fsinfo_t *fsopts)
-@@ -745,7 +785,7 @@
+@@ -745,7 +792,7 @@
  	dinp->di_nlink = cur->inode->nlink;
  	dinp->di_size = cur->inode->st.st_size;
  	dinp->di_flags = FSINODE_ST_FLAGS(*cur->inode);
@@ -188,7 +258,7 @@
  	dinp->di_uid = cur->inode->st.st_uid;
  	dinp->di_gid = cur->inode->st.st_gid;
  
-@@ -792,7 +832,7 @@
+@@ -792,7 +839,7 @@
  	dinp->di_nlink = cur->inode->nlink;
  	dinp->di_size = cur->inode->st.st_size;
  	dinp->di_flags = FSINODE_ST_FLAGS(*cur->inode);
@@ -197,7 +267,7 @@
  	dinp->di_uid = cur->inode->st.st_uid;
  	dinp->di_gid = cur->inode->st.st_gid;
  
-@@ -852,6 +892,7 @@
+@@ -852,6 +899,7 @@
  	assert(ffs_opts != NULL);
  
  	(void)memset(&dirbuf, 0, sizeof(dirbuf));
@@ -205,7 +275,7 @@
  
  	if (debug & DEBUG_FS_POPULATE)
  		printf("ffs_populate_dir: PASS 1  dir %s node %p\n", dir, root);
-@@ -1169,6 +1210,9 @@
+@@ -1169,6 +1217,9 @@
  	assert (ffs_opts != NULL);
  
  	fs = (struct fs *)fsopts->superblock;
@@ -215,7 +285,7 @@
  	cg = ino_to_cg(fs, ino);
  	cgino = ino % fs->fs_ipg;
  	if (debug & DEBUG_FS_WRITE_INODE)
-@@ -1213,7 +1257,8 @@
+@@ -1213,7 +1264,8 @@
  		memset(buf, 0, fs->fs_bsize);
  		dip = (struct ufs2_dinode *)buf;
  		for (i = 0; i < INOPB(fs); i++) {

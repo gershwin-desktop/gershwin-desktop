@@ -27,7 +27,7 @@ OUT=$2
 patch -s -d "$SRC" -p1 < "$HERE/align.patch"
 cd "$SRC"
 MAKEFS=usr.sbin/makefs
-${CC:-cc} -O2 -w -o "$OUT" \
+${CC:-cc} -O2 -w -Werror=implicit-function-declaration -o "$OUT" \
     -I"$MAKEFS" -Icontrib/mtree -Icontrib/mknod -Ilib/libnetbsd \
     "$MAKEFS/ffs.c" "$MAKEFS/makefs.c" "$MAKEFS/mtree.c" "$MAKEFS/walk.c" \
     "$MAKEFS"/ffs/*.c sys/ufs/ffs/ffs_tables.c \

@@ -92,10 +92,10 @@ jobs:
       # and deflate would exceed GitHub's 2 GiB asset limit. -9 although it
       # takes about 14 minutes: -6 saved 5 of them but grew the image by
       # more than 100 MB.
-      # xz -T0 compresses 192 MB at a time, and a change makes all that follows in
-      # these 192 MB different. zsync has much to download therefore. Smaller
-      # blocks (--block-size) only help once the files in the image keep their
-      # place, see targets/nextbsd/rpi5-image.sh.
+      # Compressed in blocks of 4 MiB, each by itself, so that a change leaves the
+      # others as they were and zsync need not download them again. That is ALIGN
+      # in targets/nextbsd/rpi5-image.sh, where directories start: keep them equal.
+      # xz -T0 alone takes 192 MB at a time, all of which a change makes different.
       - name: Recompress the image to .img.xz
         run: |
           set -euo pipefail
@@ -103,7 +103,7 @@ jobs:
           zst=(*.img.zst)
           [ ${#zst[@]} -eq 1 ] && [ -f "${zst[0]}" ] || { echo "::error::expected one .img.zst, got: ${zst[*]}"; exit 1; }
           img="${zst[0]%.zst}"
-          zstd -dc "${zst[0]}" | xz -9 -T0 > "$img.xz"
+          zstd -dc "${zst[0]}" | xz -9 -T0 --block-size=4MiB > "$img.xz"
           rm "${zst[0]}"
           size=$(stat -c %s "$img.xz")
           [ "$size" -lt 2147483648 ] || { echo "::error::$img.xz is $size bytes, over GitHub's 2 GiB asset limit"; exit 1; }

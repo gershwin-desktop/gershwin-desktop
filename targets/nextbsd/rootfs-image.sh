@@ -9,6 +9,7 @@
 # the rest.
 #
 # usage: rootfs-image.sh <rootfs> <image> <since> <makefs> <cluster>
+#            <align from> [<option of makefs>...]
 #
 # makefs writes the files in the order it is given them, and every file that
 # grows or shrinks moves all that follow. So what is older than <since> (in
@@ -17,9 +18,9 @@
 # here. A directory's files stay together, therefore directories are ordered by
 # how much of their contents is new, and by name where that is equal.
 #
-# Every directory that holds a certain amount, with all that is in it, starts at
-# a cluster of its own. mkuzip compresses each <cluster> bytes by themselves, so
-# a change stays within the directory it was made in. Without this, one file that
+# Every directory that holds <align from> bytes or more, with all that is in it,
+# starts at a cluster of its own. mkuzip (for the ISO) and xz (for the SD card
+# image) compress each <cluster> bytes by themselves, so a change stays within the directory it was made in. Without this, one file that
 # grows changes every cluster behind it. That needs the <makefs> of
 # makefs/build.sh.
 set -eu
@@ -29,10 +30,8 @@ IMAGE=$2
 SINCE=$3
 MAKEFS=$4
 CLUSTER=$5
-# From how many bytes on a directory starts at a cluster. Less to download with
-# every step down: 24 MB with 4 MB, 14 with 1 MB, 11 with 256 KB. Below that the
-# gaps grow and nothing is gained.
-ALIGN_FROM=262144
+ALIGN_FROM=$6
+shift 6
 MANIFEST=$IMAGE.mtree
 
 cd "$ROOTFS"
@@ -89,6 +88,6 @@ rm "$MANIFEST.unsorted" "$MANIFEST.keyed"
 # (density), which also leaves inodes for the gaps the alignment makes in their
 # numbers. The free space is empty and takes no room in the compressed image.
 "$MAKEFS" -t ffs -B little -R 256m \
-    -o version=2,label=NBROOT,density=16384,align="$CLUSTER" \
+    -o version=2,density=16384,align="$CLUSTER" "$@" \
     "$IMAGE" "$MANIFEST"
 rm "$MANIFEST"

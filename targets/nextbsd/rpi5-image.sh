@@ -32,6 +32,10 @@ KERNEL8_RPI_URL=https://github.com/nextbsd/nextbsd-kernel/releases/download/cont
 UBOOT_URL=https://github.com/nextbsd/nextbsd-kernel-extensions/releases/download/continuous-u-boot
 OVERLAYS_URL=https://github.com/nextbsd/nextbsd-kernel-extensions-graphics/releases/download/continuous/rpi5-overlays.tar.gz
 IMG_NAME="gershwin-on-${FLAVOR}-${CHANNEL:+${CHANNEL}-}${IMG_DATE}-aarch64-rpi.img"
+# Where the partitions and, within the file system, the larger directories start.
+# The CI compresses the image in blocks of the same size (xz --block-size in
+# *-nextbsd-rpi5.yml): keep them equal. 1 MiB as in the ISO would make the
+# download about a quarter larger, 4 MiB about 6%.
 ALIGN=4194304
 
 # First 4 bytes of a flattened device tree; the firmware silently skips a blob
@@ -60,18 +64,32 @@ EOF
 # like growfs_enable on FreeBSD; nextbsd/nextbsd#921).
 : > "$ROOTFS/growfs-pending"
 
-# Read-write root: unlike the live ISO there is no union overlay, so it gets
-# room to write into. TRIM lets the card's flash translation layer reuse freed
-# blocks; makefs cannot set the flag, tunefs can on the image file.
+# Files by age and directories at a boundary, as in the ISO, so that zsync has
+# little to download from one image to the next. rootfs-image.sh says how.
 #
-# This image is not made for small updates with zsync yet, unlike the ISO: the
-# files are in the order of their names, so one that grows moves all behind it.
-# rootfs-image.sh cannot be used as it is. It marks the gaps before aligned
-# directories as used, which does no harm in the read-only ISO, but here they
-# would be lost to the user, and fsck would find fault with them.
-echo "==> rpi5: makefs ffs (read-write root, +1.5G headroom)"
-makefs -t ffs -B little -o version=2,label=ROOTFS,softupdates=1 -b 1500m \
-    "$WORK/rootfs.ufs" "$ROOTFS"
+# Read-write root: unlike the live ISO there is no union overlay, so it needs
+# room to write into, about 1.5 GB until it is grown to fill the card. Much of
+# that are the gaps before the directories, which are free. 3584m (-m, at least)
+# is the most that still fits a 4 GB card with the boot partition.
+#
+# 1 MiB is from where on a directory starts at a boundary. With 4 MiB, 41 MB
+# instead of 32 MB are to download after changes to some applications. Below
+# 1 MiB there would be so many gaps that the image no longer fits that card.
+echo "==> rpi5: makefs ffs (read-write root)"
+sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.ufs" "$BASE_FINISHED" \
+    "$WORK/makefs" "$ALIGN" 1048576 -m 3584m -o label=ROOTFS,softupdates=1
+# makefs is a patched one, and this file system is written to for years.
+_md=$(mdconfig -a -t vnode -o readonly -f "$WORK/rootfs.ufs")
+_fsck=$(fsck_ffs -fn "/dev/$_md" 2>&1) && _rc=0 || _rc=$?
+mdconfig -d -u "$_md"
+echo "$_fsck"
+# With -n, fsck answers "no" to each repair it would make.
+if [ "$_rc" -ne 0 ] || echo "$_fsck" | grep -q '? no'; then
+    echo "ERROR: fsck_ffs finds fault with rootfs.ufs" >&2
+    exit 1
+fi
+# TRIM lets the card's flash translation layer reuse freed blocks; makefs cannot
+# set the flag, tunefs can on the image file.
 tunefs -t enable "$WORK/rootfs.ufs"
 tunefs -p "$WORK/rootfs.ufs" 2>&1 | grep -q '^tunefs: trim: (-t) *enabled$' \
     || { echo "ERROR: TRIM not enabled on rootfs.ufs" >&2; exit 1; }

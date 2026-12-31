@@ -602,8 +602,12 @@ sh "$CWD/makefs/build.sh" "$SRC/usr/src" "$WORK/makefs"
 #
 # CLUSTER is how much of the file system mkuzip compresses at a time, see below.
 CLUSTER=1015808
+# From how many bytes on a directory starts at a cluster. Less to download with
+# every step down: 24 MB with 4 MB, 14 with 1 MB, 11 with 256 KB. Below that the
+# gaps grow and nothing is gained.
+ALIGN_FROM=262144
 sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED" \
-    "$WORK/makefs" "$CLUSTER"
+    "$WORK/makefs" "$CLUSTER" "$ALIGN_FROM" -o label=NBROOT
 # Compress the rootfs with zstd (-A), NOT mkuzip's default zlib: zstd roughly
 # doubles the ratio vs zlib on this tree while keeping the fastest on-demand
 # geom_uzip decompression at runtime. -d de-duplicates identical clusters.
