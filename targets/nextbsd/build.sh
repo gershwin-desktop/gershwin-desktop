@@ -281,18 +281,24 @@ assert_pkgs_installed() {
 save_base() {
     echo "==> saving the base snapshot"
     mkdir -p "$BASE_SNAPSHOT_DIR"
+    _left_out=
     set -- --exclude '^./dev' --exclude '^./nxb' --exclude '^./nxbt' \
         --exclude '^./private/var/cache' --exclude '^./private/var/db/pkg/repos' \
         --exclude '^./private/etc/resolv.conf'
     for _d in "$ROOTFS"/Developer/Library/Sources/*; do
         case " $BASE_REPOS " in
           *" ${_d##*/} "*) ;;
-          *) set -- "$@" --exclude "^./Developer/Library/Sources/${_d##*/}" ;;
+          *) set -- "$@" --exclude "^./Developer/Library/Sources/${_d##*/}"
+             _left_out="$_left_out $_d" ;;
         esac
     done
     tar -C "$ROOTFS" --one-file-system "$@" -cf "$WORK/base.tar" .
     zstd -q -T0 -3 --rm -o "$WORK/base.tar.zst" "$WORK/base.tar"
     cp "$BASE_PKGS" "$BASE_SNAPSHOT_DIR/base-packages.txt"
+    echo "$BASE_FINISHED" > "$BASE_SNAPSHOT_DIR/base-finished.txt"
+    # Not part of the base: new here too, as in the builds that start from it.
+    # The names of the repositories have no blanks.
+    find $_left_out -type f -exec touch {} +
     # Last, and by its final name only when complete: it makes the snapshot.
     mv "$WORK/base.tar.zst" "$BASE_SNAPSHOT_DIR/rootfs.tar.zst"
     ls -lh "$BASE_SNAPSHOT_DIR"
@@ -305,6 +311,7 @@ restore_base() {
     rm "$WORK/base.tar"
     mkdir -p "$ROOTFS/dev" "$ROOTFS/private/var/cache/pkg"
     cp "$BASE_SNAPSHOT_DIR/base-packages.txt" "$BASE_PKGS"
+    BASE_FINISHED=$(cat "$BASE_SNAPSHOT_DIR/base-finished.txt")
 }
 
 if [ -n "$BASE_RESTORED" ]; then
@@ -402,6 +409,9 @@ in_developer() {   # runs $1 in the /Developer of the rootfs
         cd /Developer
         $1"
 }
+# Everything newer than BASE_FINISHED may differ in the next build, see
+# rootfs-image.sh.
+[ -n "$BASE_RESTORED" ] || BASE_FINISHED=$(date +%s)
 CHECKOUT="SHALLOW=1 BRANCH=$GERSHWIN_BRANCH sh Library/Scripts/checkout.sh"
 if [ -z "$BASE_SNAPSHOT_DIR" ]; then
     in_developer "$CHECKOUT
@@ -412,6 +422,7 @@ else
     else
         in_developer "$CHECKOUT
             make corelibs"
+        BASE_FINISHED=$(date +%s)
         save_base
     fi
     # What "make install" builds after the core libraries, in its order.
@@ -555,7 +566,7 @@ echo "--- inside /usr/local/lib (MiB, top 20) ---"
 du -sm "$ROOTFS"/usr/local/lib/* 2>/dev/null | sort -rn | head -20 || true
 echo "--- rootfs total (MiB) ---"; du -sm "$ROOTFS" 2>/dev/null || true
 echo "================================================================"
-makefs -t ffs -B little -o version=2,label=NBROOT "$WORK/rootfs.iso.ufs" "$ROOTFS"
+sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED"
 # Compress the rootfs with zstd (-A), NOT mkuzip's default zlib: zstd roughly
 # doubles the ratio vs zlib on this tree while keeping the fastest on-demand
 # geom_uzip decompression at runtime. -d de-duplicates identical clusters.
