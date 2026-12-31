@@ -15,6 +15,9 @@
 #   - a prebuilt Gershwin /System tree (system.tgz from the gershwin-developer
 #     OpenBSD CI job) when GERSHWIN_SYSTEM_TGZ names one; only without it is
 #     Gershwin compiled from source inside the image
+#   - the Gershwin sources in /Developer, without their history, with the
+#     compiler (the comp set) and build tools to build them, as on the other
+#     systems
 #
 # Layout of the live system: the ISO 9660 file system (Rock Ridge) of the
 # medium is the root file system, mounted read-only by the kernel itself.
@@ -89,13 +92,15 @@ RELURL="${OPENBSD_MIRROR}/${REL}/${ARCH}"
 
 DIST="${WORKDIR}/dist"
 ROOT="${WORKDIR}/root"
-SETS="base xbase xshare xfont xserv man"
-# Without a prebuilt /System the image compiles Gershwin and needs the compiler
-[ -n "$GERSHWIN_SYSTEM_TGZ" ] || SETS="$SETS comp"
+# comp: the compiler, headers and static libraries, which compile Gershwin
+# without a prebuilt /System and stay on the medium either way, so that the
+# sources in /Developer can be built on the live system, as on the others
+SETS="base xbase xshare xfont xserv man comp"
 
-# Packages of gershwin-developer's Library/OSSupport/openbsd.txt that the live
-# system does not need (build tools), as an extended regular expression
-BUILD_ONLY_PKGS="gmake|cmake|git|autoconf|automake|libtool|wget|libXrandr"
+# Packages of gershwin-developer's Library/OSSupport/openbsd.txt that are not
+# installed, as an extended regular expression: libXrandr is in the xbase set.
+# The build tools stay, the image builds its sources like the others.
+SKIPPED_PKGS="libXrandr"
 OSSUPPORT_URL="https://raw.githubusercontent.com/gershwin-desktop/gershwin-developer/${GERSHWIN_REF}/Library/OSSupport/openbsd.txt"
 
 # Firmware that OpenBSD may not include in its release sets, for the hardware
@@ -257,10 +262,10 @@ stage_packages() {
 	cp /etc/resolv.conf "${ROOT}/etc/resolv.conf"
 	echo "$OPENBSD_MIRROR" >"${ROOT}/etc/installurl"
 	# The package list is gershwin-developer's own (Library/OSSupport/openbsd.txt
-	# at the ref the system was built from), minus what is only needed to
-	# compile Gershwin and libXrandr, which OpenBSD has in the xbase set.
+	# at the ref the system was built from), with its build tools, minus
+	# libXrandr, which OpenBSD has in the xbase set.
 	_pkgs=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "${DIST}/ossupport-openbsd.txt" |
-	    grep -Ev "^(${BUILD_ONLY_PKGS})(-[0-9].*)?\$" | tr '\n' ' ')
+	    grep -Ev "^(${SKIPPED_PKGS})(-[0-9].*)?\$" | tr '\n' ' ')
 	[ -n "$_pkgs" ] || { echo "Empty package list" >&2; exit 1; }
 	log "Installing packages: $_pkgs"
 	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' pkg_add -I $_pkgs"
@@ -285,7 +290,6 @@ stage_gershwin() {
 	# --depth 1 and SHALLOW=1: the image keeps the sources but not their git
 	# history, which is several hundred MB nobody on a live system reads.
 	log "Cloning the Gershwin sources (gershwin-developer ${GERSHWIN_REF})"
-	in_root "http_proxy='${http_proxy:-}' https_proxy='${https_proxy:-}' pkg_add -I git"
 	in_root "rm -rf /Developer && git clone --depth 1 -b '${GERSHWIN_REF}' https://github.com/gershwin-desktop/gershwin-developer.git /Developer"
 	if [ -n "$GERSHWIN_SYSTEM_TGZ" ]; then
 		in_root "SHALLOW=1 PINNED=1 BRANCH='${GERSHWIN_BRANCH}' /Developer/Library/Scripts/checkout.sh"
@@ -445,18 +449,9 @@ EOF
 	rm -f "${ROOT}/var/run/LoginWindow.autologin"
 	mkdir -p "${ROOT}/Volumes" "${ROOT}/Network"
 
-	# GitHub release assets are limited to 2 GB and nothing on the medium is
-	# compressed. An image made from the prebuilt /System has no compiler,
-	# so the static libraries and headers of the packages (about 1 GB) are
-	# of no use there.
-	if [ -n "$GERSHWIN_SYSTEM_TGZ" ]; then
-		log "Removing static libraries, headers and package documentation"
-		find "${ROOT}/usr/lib" "${ROOT}/usr/X11R6/lib" "${ROOT}/usr/local/lib" \
-		    -type f -name '*.a' -exec rm -f {} +
-		rm -rf "${ROOT}/usr/local/include" "${ROOT}/usr/X11R6/include" \
-		    "${ROOT}/usr/local/share/doc" "${ROOT}/usr/local/share/gtk-doc" \
-		    "${ROOT}/usr/local/share/gir-1.0"
-	fi
+	# Headers and static libraries stay: the live system compiles. The
+	# package documentation does not help with that.
+	rm -rf "${ROOT}/usr/local/share/doc" "${ROOT}/usr/local/share/gtk-doc"
 }
 
 # --- iso: BIOS + UEFI bootable ISO 9660 image, for CD and USB stick ----------
