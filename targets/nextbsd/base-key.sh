@@ -47,7 +47,7 @@ objects_of() {
 
 {
     echo "$ARCH $BRANCH"
-    cat "$HERE/build.sh" "$HERE/ccache.sh"
+    cat "$HERE/build.sh" "$HERE/ccache.sh" "$HERE/makefs/build.sh"
     curl -fsSL "https://github.com/nextbsd-redux/nextbsd-pkg/releases/download/continuous-$ARCH/packagesite.pkg"
     commit_of https://github.com/nextbsd-redux/nextbsd-overlays
     objects_of "$GERSHWIN/gershwin-developer.git" "$DEVELOPER_REF" \

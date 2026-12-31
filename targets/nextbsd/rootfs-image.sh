@@ -8,7 +8,7 @@
 # of two builds have as much as possible in common, for zsync to download only
 # the rest.
 #
-# usage: rootfs-image.sh <rootfs> <image> <since>
+# usage: rootfs-image.sh <rootfs> <image> <since> <makefs> <cluster>
 #
 # makefs writes the files in the order it is given them, and every file that
 # grows or shrinks moves all that follow. So what is older than <since> (in
@@ -16,11 +16,19 @@
 # build to build) goes first, and what is newer goes last. No file is named
 # here. A directory's files stay together, therefore directories are ordered by
 # how much of their contents is new, and by name where that is equal.
+#
+# Every directory that holds a certain amount, with all that is in it, starts at
+# a cluster of its own. mkuzip compresses each <cluster> bytes by themselves, so
+# a change stays within the directory it was made in. That needs the <makefs> of
+# makefs/build.sh.
 set -eu
 
 ROOTFS=$1
 IMAGE=$2
 SINCE=$3
+MAKEFS=$4
+CLUSTER=$5
+ALIGN_FROM=262144
 MANIFEST=$IMAGE.mtree
 
 cd "$ROOTFS"
@@ -31,7 +39,7 @@ cd "$ROOTFS"
 # directory is followed by all that is in it.
 tar -cf "$MANIFEST.unsorted" --format=mtree --one-file-system \
     --options '!all,type,uid,gid,mode,flags,link,time,size' .
-awk -v since="$SINCE" '
+awk -v since="$SINCE" -v align_from="$ALIGN_FROM" '
     /^#/ { next }
     {
         size = time = 0
@@ -46,7 +54,7 @@ awk -v since="$SINCE" '
         if (type == "socket") next
         paths[++count] = $1
         lines[count] = line
-        if (type == "dir") next
+        if (type == "dir") { directory[$1]; next }
         for (path = $1; path != "."; sub(/\/[^\/]*$/, "", path)) {
             total[path] += size + 1
             if (time > since) fresh[path] += size + 1
@@ -62,6 +70,8 @@ awk -v since="$SINCE" '
                 rank = (path in fresh) ? 1 + fresh[path] / total[path] : 0
                 key = key "\002" sprintf("%.6f", rank) names[i]
             }
+            if (path in directory && total[path] >= align_from)
+                lines[n] = lines[n] " tags=align"
             print key "\001" lines[n]
         }
     }' "$MANIFEST.unsorted" > "$MANIFEST.keyed"
@@ -72,6 +82,7 @@ rm "$MANIFEST.unsorted" "$MANIFEST.keyed"
 # By default the size of the image and the number of inodes follow from the
 # contents, and with them the place of everything. The free space this leaves
 # is empty and takes no room in the compressed image.
-makefs -t ffs -B little -R 256m -o version=2,label=NBROOT,density=32768 \
+"$MAKEFS" -t ffs -B little -R 256m \
+    -o version=2,label=NBROOT,density=16384,align="$CLUSTER" \
     "$IMAGE" "$MANIFEST"
 rm "$MANIFEST"

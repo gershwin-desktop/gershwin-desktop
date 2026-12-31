@@ -1,0 +1,244 @@
+--- a/usr.sbin/makefs/ffs/ffs_alloc.c
++++ b/usr.sbin/makefs/ffs/ffs_alloc.c
+@@ -66,6 +66,86 @@
+ static int32_t ffs_mapsearch(struct fs *, struct cg *, daddr_t, int);
+ 
+ /*
++ * The end of the used part of the file system, and how much of it ffs_align()
++ * has closed: nothing is allocated below that any more.
++ */
++static daddr_t ffs_end, ffs_closed;
++
++/*
++ * Mark what is still free from fragment `from' to `to' as used. Both are in the
++ * same cylinder group and at the start of a block.
++ */
++static void
++ffs_close(struct inode *ip, daddr_t from, daddr_t to)
++{
++	struct fs *fs = ip->i_fs;
++	const int needswap = UFS_FSNEEDSWAP(fs);
++	const int cg = dtog(fs, from);
++	struct cg *cgp;
++	struct m_buf *bp;
++	u_int8_t *map;
++	int32_t bno, end;
++	int blk, i;
++
++	if (bread((void *)ip->i_devvp, fsbtodb(fs, cgtod(fs, cg)),
++	    (int)fs->fs_cgsize, NULL, &bp) != 0)
++		errx(1, "ffs_close: cannot read cylinder group %d", cg);
++	cgp = (struct cg *)bp->b_data;
++	map = cg_blksfree_swap(cgp, needswap);
++	end = to - cgbase(fs, cg);
++	for (bno = dtogd(fs, from); bno < end; bno += fs->fs_frag) {
++		if (ffs_isblock(fs, map, fragstoblks(fs, bno))) {
++			ffs_clrblock(fs, map, fragstoblks(fs, bno));
++			ffs_clusteracct(fs, cgp, fragstoblks(fs, bno), -1);
++			ufs_add32(cgp->cg_cs.cs_nbfree, -1, needswap);
++			fs->fs_cstotal.cs_nbfree--;
++			fs->fs_cs(fs, cg).cs_nbfree--;
++			continue;
++		}
++		blk = blkmap(fs, map, bno);
++		ffs_fragacct_swap(fs, blk, cgp->cg_frsum, -1, needswap);
++		for (i = 0; i < fs->fs_frag; i++) {
++			if (isclr(map, bno + i))
++				continue;
++			clrbit(map, bno + i);
++			ufs_add32(cgp->cg_cs.cs_nffree, -1, needswap);
++			fs->fs_cstotal.cs_nffree--;
++			fs->fs_cs(fs, cg).cs_nffree--;
++		}
++	}
++	fs->fs_fmod = 1;
++	bdwrite(bp);
++}
++
++/*
++ * Go on at the next multiple of `align' bytes in the image. The gap stays
++ * empty. From here on the file system is filled strictly in order, whatever
++ * cylinder group an inode is in.
++ */
++void
++ffs_align(struct inode *ip, int align)
++{
++	struct fs *fs = ip->i_fs;
++	daddr_t dmin, frags, next, start;
++
++	if (align % fs->fs_bsize != 0)
++		errx(1, "align %d is not a multiple of the block size %d",
++		    align, fs->fs_bsize);
++	frags = align / fs->fs_fsize;
++	start = roundup(ffs_end, frags);
++	dmin = cgdmin(fs, dtog(fs, start));
++	if (start < dmin)
++		start = roundup(dmin, frags);
++	if (start >= fs->fs_size)
++		errx(1, "no space left to align a directory");
++	for (; ffs_closed < start; ffs_closed = next) {
++		next = MIN(start, cgbase(fs, dtog(fs, ffs_closed) + 1));
++		ffs_close(ip, ffs_closed, next);
++	}
++	ffs_end = start;
++}
++
++/*
+  * Allocate a block in the file system.
+  * 
+  * The size of the requested block is given, which must be some
+@@ -101,12 +181,16 @@
+ 		goto nospace;
+ 	if (bpref >= fs->fs_size)
+ 		bpref = 0;
+-	if (bpref == 0)
++	if (ffs_closed != 0) {
++		bpref = 0;
++		cg = MIN(dtog(fs, ffs_end), fs->fs_ncg - 1);
++	} else if (bpref == 0)
+ 		cg = ino_to_cg(fs, ip->i_number);
+ 	else
+ 		cg = dtog(fs, bpref);
+ 	bno = ffs_hashalloc(ip, cg, bpref, size, ffs_alloccg);
+ 	if (bno > 0) {
++		ffs_end = MAX(ffs_end, bno + numfrags(fs, size));
+ 		if (ip->i_fs->fs_magic == FS_UFS1_MAGIC)
+ 			ip->i_ffs1_blocks += size / DEV_BSIZE;
+ 		else
+--- a/usr.sbin/makefs/ffs/ffs_extern.h
++++ b/usr.sbin/makefs/ffs/ffs_extern.h
+@@ -53,6 +53,7 @@
+ daddr_t ffs_blkpref_ufs1(struct inode *, daddr_t, int, int32_t *);
+ daddr_t ffs_blkpref_ufs2(struct inode *, daddr_t, int, int64_t *);
+ void ffs_blkfree(struct inode *, daddr_t, long);
++void ffs_align(struct inode *, int);
+ void ffs_clusteracct(struct fs *, struct cg *, int32_t, int);
+ 
+ 	/* ffs_balloc.c */
+--- a/usr.sbin/makefs/ffs.c
++++ b/usr.sbin/makefs/ffs.c
+@@ -179,6 +179,8 @@
+ 	      1, sizeof(ffs_opts->label), "UFS label" },
+ 	    { 's', "softupdates", &ffs_opts->softupdates, OPT_INT32,
+ 	      0, 1, "enable softupdates" },
++	    { 'A', "align", &ffs_opts->align, OPT_INT32,
++	      0, INT_MAX, "boundary for directories tagged align" },
+ 	    { .name = NULL }
+ 	};
+ 
+@@ -718,6 +720,8 @@
+ 					ffs_add_size(fsopts, slen);
+ 			}
+ 		}
++		if (node->flags & FSNODE_F_ALIGN)
++			fsopts->size += ffs_opts->align;
+ 		if (node->type == S_IFDIR)
+ 			ffs_size_dir(node->child, fsopts);
+ 	}
+@@ -731,6 +735,38 @@
+ 		    (long long)fsopts->size, (long long)fsopts->inodes);
+ }
+ 
++/*
++ * With aligned directories, an inode stays the same as long as its number does.
++ */
++static uint32_t
++ffs_gen(const ffs_opt_t *ffs_opts, uint32_t ino)
++{
++
++	return (ffs_opts->align != 0 ? ino : (uint32_t)random());
++}
++
++/*
++ * Start the directory `root' at a boundary of the image, and its inodes at a
++ * block of their own, so that both stay in place when what comes before them
++ * grows or shrinks a little.
++ */
++static void
++ffs_align_dir(fsnode *root, fsinfo_t *fsopts)
++{
++	struct inode	in;
++	ffs_opt_t	*ffs_opts = fsopts->fs_specific;
++	struct m_vnode	vp = { fsopts, NULL };
++
++	if (ffs_opts->align == 0 || root->parent == NULL ||
++	    (root->parent->flags & FSNODE_F_ALIGN) == 0)
++		return;
++	memset(&in, 0, sizeof(in));
++	in.i_fs = (struct fs *)fsopts->superblock;
++	in.i_devvp = (void *)&vp;
++	ffs_align(&in, ffs_opts->align);
++	fsopts->curinode = roundup(fsopts->curinode, INOPB(in.i_fs));
++}
++
+ static void *
+ ffs_build_dinode1(struct ufs1_dinode *dinp, dirbuf_t *dbufp, fsnode *cur,
+ 		 fsnode *root, fsinfo_t *fsopts)
+@@ -745,7 +781,7 @@
+ 	dinp->di_nlink = cur->inode->nlink;
+ 	dinp->di_size = cur->inode->st.st_size;
+ 	dinp->di_flags = FSINODE_ST_FLAGS(*cur->inode);
+-	dinp->di_gen = random();
++	dinp->di_gen = ffs_gen(fsopts->fs_specific, cur->inode->ino);
+ 	dinp->di_uid = cur->inode->st.st_uid;
+ 	dinp->di_gid = cur->inode->st.st_gid;
+ 
+@@ -792,7 +828,7 @@
+ 	dinp->di_nlink = cur->inode->nlink;
+ 	dinp->di_size = cur->inode->st.st_size;
+ 	dinp->di_flags = FSINODE_ST_FLAGS(*cur->inode);
+-	dinp->di_gen = random();
++	dinp->di_gen = ffs_gen(fsopts->fs_specific, cur->inode->ino);
+ 	dinp->di_uid = cur->inode->st.st_uid;
+ 	dinp->di_gid = cur->inode->st.st_gid;
+ 
+@@ -852,6 +888,7 @@
+ 	assert(ffs_opts != NULL);
+ 
+ 	(void)memset(&dirbuf, 0, sizeof(dirbuf));
++	ffs_align_dir(root, fsopts);
+ 
+ 	if (debug & DEBUG_FS_POPULATE)
+ 		printf("ffs_populate_dir: PASS 1  dir %s node %p\n", dir, root);
+@@ -1213,7 +1250,8 @@
+ 		memset(buf, 0, fs->fs_bsize);
+ 		dip = (struct ufs2_dinode *)buf;
+ 		for (i = 0; i < INOPB(fs); i++) {
+-			dip->di_gen = random();
++			dip->di_gen = ffs_gen(ffs_opts,
++			    cg * fs->fs_ipg + initediblk + i);
+ 			dip++;
+ 		}
+ 		ffs_wtfs(fsbtodb(fs, ino_to_fsba(fs,
+--- a/usr.sbin/makefs/ffs.h
++++ b/usr.sbin/makefs/ffs.h
+@@ -67,6 +67,7 @@
+ 	int	maxbsize;	/* maximum extent size */
+ 	int	maxblkspercg;	/* max # of blocks per cylinder group */
+ 	int	softupdates;	/* soft updates */
++	int	align;		/* boundary for "tags=align" */
+ 		/* XXX: support `old' file systems ? */
+ } ffs_opt_t;
+ 
+--- a/usr.sbin/makefs/makefs.h
++++ b/usr.sbin/makefs/makefs.h
+@@ -119,6 +119,7 @@
+ 
+ #define	FSNODE_F_HASSPEC	0x01	/* fsnode has a spec entry */
+ #define	FSNODE_F_OPTIONAL	0x02	/* fsnode is optional */
++#define	FSNODE_F_ALIGN		0x04	/* directory starts on a boundary */
+ 
+ /*
+  * option_t - contains option name, description, pointer to location to store
+--- a/usr.sbin/makefs/mtree.c
++++ b/usr.sbin/makefs/mtree.c
+@@ -629,7 +629,8 @@
+ 					error = ENOATTR;
+ 					break;
+ 				}
+-				/* Ignore. */
++				if (strcmp(value, "align") == 0)
++					node->flags |= FSNODE_F_ALIGN;
+ 			} else if (strcmp(keyword, "time") == 0) {
+ 				/* Ignore if a default timestamp is present. */
+ 				if (stampst.st_ino != 0)

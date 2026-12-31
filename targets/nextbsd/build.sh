@@ -566,7 +566,33 @@ echo "--- inside /usr/local/lib (MiB, top 20) ---"
 du -sm "$ROOTFS"/usr/local/lib/* 2>/dev/null | sort -rn | head -20 || true
 echo "--- rootfs total (MiB) ---"; du -sm "$ROOTFS" 2>/dev/null || true
 echo "================================================================"
-sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED"
+# Two parts of FreeBSD's sources (matching the base version) are used here: the
+# release scripts, to make the ISO, and makefs, which is built with a change of
+# ours, see makefs/build.sh. They are kept beside the base snapshot: unpacking
+# the whole archive for them takes longer than making the ISO.
+SRC="$WORK/freebsd-src"
+mkdir -p "$SRC"
+FREEBSD_PARTS="${BASE_SNAPSHOT_DIR:-$WORK}/freebsd-parts-${ARCH}-${FREEBSD_VERSION}.tar"
+if [ ! -s "$FREEBSD_PARTS" ]; then
+    echo "==> fetching FreeBSD ${FREEBSD_VERSION} src.txz for release scripts and makefs"
+    fetch -o "$WORK/src.txz" "https://download.freebsd.org/ftp/releases/${ARCH}/${FREEBSD_VERSION}-RELEASE/src.txz"
+    set -- usr/src/release usr/src/tools/boot
+    for _s in $(sh "$CWD/makefs/build.sh" --sources); do
+        set -- "$@" "usr/src/$_s"
+    done
+    tar -xJf "$WORK/src.txz" -C "$SRC" "$@"
+    tar -C "$SRC" -cf "$WORK/freebsd-parts.tar" usr
+    mv "$WORK/freebsd-parts.tar" "$FREEBSD_PARTS"
+    rm -rf "${SRC:?}/usr" "$WORK/src.txz"
+fi
+tar -xf "$FREEBSD_PARTS" -C "$SRC"
+echo "==> building makefs"
+sh "$CWD/makefs/build.sh" "$SRC/usr/src" "$WORK/makefs"
+
+# How much of the file system mkuzip compresses at a time, see below.
+CLUSTER=1015808
+sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED" \
+    "$WORK/makefs" "$CLUSTER"
 # Compress the rootfs with zstd (-A), NOT mkuzip's default zlib: zstd roughly
 # doubles the ratio vs zlib on this tree while keeping the fastest on-demand
 # geom_uzip decompression at runtime. -d de-duplicates identical clusters.
@@ -603,6 +629,11 @@ sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED"
 # 1044480 (a valid multiple of 512). That is within 0.4% of 1 MiB, so it keeps
 # essentially all of the win. Do not "round this up" to 1048576; the build will fail.
 #
+# CLUSTER is the largest multiple of the file system's 32 KiB blocks below that, so
+# that rootfs-image.sh can start a directory at a cluster. A file that changes then
+# leaves the clusters of all other directories as they were, and zsync has little to
+# download from one image to the next.
+#
 # Read cost: geom_uzip decompresses a whole cluster to satisfy ANY read, so a wider
 # cluster taxes small reads on the live root. Measured over 300 real clusters:
 #
@@ -622,7 +653,7 @@ sh "$CWD/rootfs-image.sh" "$ROOTFS" "$WORK/rootfs.iso.ufs" "$BASE_FINISHED"
 # back to lzma without re-measuring decompression.
 #
 # -d de-duplicates identical clusters; -S prints the achieved ratio.
-mkuzip -A zstd -C 19 -s 1044480 -d -S -o "$WORK/rootfs.uzip" "$WORK/rootfs.iso.ufs"
+mkuzip -A zstd -C 19 -s "$CLUSTER" -d -S -o "$WORK/rootfs.uzip" "$WORK/rootfs.iso.ufs"
 ls -lh "$WORK/rootfs.uzip"
 
 echo "==> staging mfsroot (rootfs tools + lib closure)"
@@ -774,23 +805,9 @@ vfs.root.mountfrom="ufs:/dev/md0"
 LIVEEOF
 cp "$WORK/rootfs.uzip" "$ISOROOT/rootfs.uzip"
 
-# Use FreeBSD's stock release scripts from src.txz (matching the base version),
-# exactly as nextbsd-redux/nextbsd does — the full tree resolves mkisoimages.sh's
-# relative sources (scripts/tools.subr, tools/boot/install-boot.sh).
-# The two directories it needs are kept beside the base snapshot: unpacking the
-# whole archive for them takes longer than making the ISO.
-SRC="$WORK/freebsd-src"
-mkdir -p "$SRC"
-RELEASE_SCRIPTS="${BASE_SNAPSHOT_DIR:-$WORK}/release-scripts-${ARCH}-${FREEBSD_VERSION}.tar"
-if [ ! -s "$RELEASE_SCRIPTS" ]; then
-    echo "==> fetching FreeBSD ${FREEBSD_VERSION} src.txz for release scripts"
-    fetch -o "$WORK/src.txz" "https://download.freebsd.org/ftp/releases/${ARCH}/${FREEBSD_VERSION}-RELEASE/src.txz"
-    tar -xJf "$WORK/src.txz" -C "$SRC" usr/src/release usr/src/tools/boot
-    tar -C "$SRC" -cf "$WORK/release-scripts.tar" usr
-    mv "$WORK/release-scripts.tar" "$RELEASE_SCRIPTS"
-    rm -rf "${SRC:?}/usr" "$WORK/src.txz"
-fi
-tar -xf "$RELEASE_SCRIPTS" -C "$SRC"
+# The stock release scripts of FreeBSD (matching the base version), exactly as
+# nextbsd-redux/nextbsd does — the full tree resolves mkisoimages.sh's relative
+# sources (scripts/tools.subr, tools/boot/install-boot.sh).
 MKISO=$(find "$SRC" -path "*/release/${ARCH}/mkisoimages.sh" 2>/dev/null | head -1)
 [ -n "$MKISO" ] || { echo "ERROR: mkisoimages.sh not found in src.txz" >&2; exit 1; }
 
