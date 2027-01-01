@@ -24,7 +24,7 @@ x11-utils
 
 # automounter; running 'devmon' will automount removable drives
 udevil
-sshfs
+fuse3
 
 # Sharing
 openssh-server

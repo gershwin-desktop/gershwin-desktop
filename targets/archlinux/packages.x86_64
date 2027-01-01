@@ -191,7 +191,7 @@ xcb-util-wm
 # automounter; running 'devmon' will automount removable drives
 # udevil # TODO: Where to get this from?
 
-sshfs
+fuse3
 
 # Needed for Network prefPane
 networkmanager

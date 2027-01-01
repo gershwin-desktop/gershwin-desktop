@@ -28,7 +28,7 @@ fusefs-ext2
 fusefs-hfsfuse
 fusefs-lkl
 fusefs-ntfs
-fusefs-sshfs
+fusefs-libs3
 gettext-runtime
 FreeBSD-clang
 FreeBSD-utilities
