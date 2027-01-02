@@ -1,0 +1,79 @@
+diff --git a/overlay/System/Library/Filesystems/zfs.fs/Contents/Resources/zfs-mount b/overlay/System/Library/Filesystems/zfs.fs/Contents/Resources/zfs-mount
+index fdd6b00..fbab802 100755
+--- a/overlay/System/Library/Filesystems/zfs.fs/Contents/Resources/zfs-mount
++++ b/overlay/System/Library/Filesystems/zfs.fs/Contents/Resources/zfs-mount
+@@ -35,9 +35,8 @@
+ #
+ # What it never does: import with -f unless asked as above, or without
+ # readonly=on, import with -F (rewind) or with -m (a pool with a missing log
+-# device), set a property, scrub, or repair. A pool that is not ONLINE, or
+-# whose name is already in use, is refused, and so is an encrypted root
+-# dataset; nothing prompts. A pool this same system used last imports without
++# device), set a property, scrub, or repair. A pool that is not ONLINE is
++# refused, and so is an encrypted root dataset; nothing prompts. A pool this same system used last imports without
+ # -f even if it was never exported, so that is not refused.
+ #
+ # A root dataset with canmount=off is mounted like any other: canmount is for
+@@ -355,18 +354,32 @@ valid_pool "$POOL" || die "bad pool name: $POOL"
+     die "the pool $POOL on $DEV is $HEALTH, not ONLINE; it is not mounted"
+ 
+ # A pool of this name already imported is another pool: never take it over.
+-imported "$POOL"
+-case $? in
+-0)	die "a pool named $POOL is already imported" ;;
+-1)	;;
+-*)	die "can't tell whether $POOL is imported" ;;
+-esac
++# This one gets a number after its name then, until it is exported. That is
++# only in memory (-t): on the disk it keeps its name.
++NAME=$POOL
++n=1
++while :; do
++	imported "$POOL"
++	case $? in
++	0)	;;
++	1)	break ;;
++	*)	die "can't tell whether $POOL is imported" ;;
++	esac
++	n=$((n + 1))
++	[ "$n" -lt 100 ] || die "too many pools named $NAME are imported"
++	POOL=$NAME-$n
++done
+ 
+ # Import by id, so it is the pool just looked at. The only import there is, and
+ # always read-only: "$@" can be -f and nothing else.
+ import_readonly() {
+-	zpool import -d "/dev/$DEV" "$@" -N -o readonly=on -o cachefile=none \
+-	    -R "$MP" "$ID" >/dev/null 2> "$TMP/err"
++	if [ "$POOL" = "$NAME" ]; then
++		set -- "$@" "$ID"
++	else
++		set -- "$@" -t "$ID" "$POOL"
++	fi
++	zpool import -d "/dev/$DEV" -N -o readonly=on -o cachefile=none \
++	    -R "$MP" "$@" >/dev/null 2> "$TMP/err"
+ }
+ 
+ # From here on, every way out but the last exports it again (cleanup).
+diff --git a/src/DiskArbitration/DAMount.c b/src/DiskArbitration/DAMount.c
+index a43f57f..85491aa 100644
+--- a/src/DiskArbitration/DAMount.c
++++ b/src/DiskArbitration/DAMount.c
+@@ -771,9 +771,15 @@ pool_state_next(FILE *fp, struct da_pool_line *line)
+ 		for (n = 0; n < 4 && (field[n] = strsep(&s, "\t")) != NULL &&
+ 		    field[n][0] != '\0'; n++)
+ 			;
+-		if (n != 4 || s != NULL || strncmp(field[2],
++		/*
++		 * A live system that was started from an image on this disk
++		 * has put its pool on /Local itself, before this daemon ran,
++		 * and wrote a line for it. The helper never exports that one.
++		 */
++		if (n != 4 || s != NULL || (strncmp(field[2],
+ 		    DA_MOUNT_POINT_FOLDER "/",
+-		    sizeof(DA_MOUNT_POINT_FOLDER "/") - 1) != 0)
++		    sizeof(DA_MOUNT_POINT_FOLDER "/") - 1) != 0 &&
++		    strcmp(field[2], "/Local") != 0))
+ 			continue;
+ 		line->pool = field[1];
+ 		line->mountpoint = field[2];

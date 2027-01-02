@@ -65,6 +65,11 @@ checkout() {   # <commit> <directory>
 }
 checkout "$COMMIT" "$WORK/src"
 checkout "$CF_COMMIT" "$WORK/cf"
+# FIXME: Remove once userland-overlay.patch is upstreamed: the daemon knows the
+# pool that the live system's /init has put on /Local, and two pools of the same
+# name can be mounted.
+git -C "$WORK/src" apply "$(cd "$(dirname "$0")" && pwd)/userland-overlay.patch" ||
+    fail "userland-overlay.patch does not apply to $COMMIT"
 SRC=$WORK/src/src
 
 # mig, which writes the code for the daemon's protocol, runs in the build VM.

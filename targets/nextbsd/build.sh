@@ -460,8 +460,8 @@ fi
 # the dev channel (the nextbsd-dev release).
 #
 # To remove it, once NextBSD-userland in $PKG_REPO_URL is built with both merged
-# branches: delete this block up to "end of FIXME", and userland-overlay.sh. The
-# build stops with an error when the package brings zfs.fs itself. Nothing tells
+# branches: delete this block up to "end of FIXME", userland-overlay.sh and
+# userland-overlay.patch, which neither branch has yet. The build stops with an error when the package brings zfs.fs itself. Nothing tells
 # when the package has the other branch. If that is merged first, delete
 # NEXTBSD_USERLAND_CF_REF here, and in userland-overlay.sh all about CF.
 # ---------------------------------------------------------------------------
@@ -881,6 +881,7 @@ mount_local() {
 			    { [ "$type" = zfs ] || attach_local rw /Local; } &&
 			    { [ "$type" != zfs ] || mount -t zfs "$pool" /Local; }
 			then
+				[ "$type" != zfs ] || tell_pool
 				vlog "/Local is $part ($type)"
 			else
 				echo "[init] can't write to $part: /Local stays in RAM"
@@ -915,6 +916,14 @@ attach_local() {
 	# same, and the login window rejects its settings there.
 	*)	return 1 ;;
 	esac
+}
+
+# A mounted pool doesn't say which disk it is on. Tell diskarbitrationd, or it
+# would try to mount it again, and Filer report that it can't be read.
+tell_pool() {
+	guid=$(echo "$label" | awk '$1 == "pool_guid:" { print $2; exit }')
+	(umask 077; printf '%s\t%s\t/Local\t/dev/%s\n' "$guid" "$pool" \
+	    "$part" >/var/run/diskarbitrationd.zfs)
 }
 
 # The computer may have been switched off while it was in use.
