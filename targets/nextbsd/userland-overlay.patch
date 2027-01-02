@@ -56,10 +56,22 @@ index fdd6b00..fbab802 100755
  
  # From here on, every way out but the last exports it again (cleanup).
 diff --git a/src/DiskArbitration/DAMount.c b/src/DiskArbitration/DAMount.c
-index a43f57f..85491aa 100644
+index a43f57f..1bcce7a 100644
 --- a/src/DiskArbitration/DAMount.c
 +++ b/src/DiskArbitration/DAMount.c
-@@ -771,9 +771,15 @@ pool_state_next(FILE *fp, struct da_pool_line *line)
+@@ -458,6 +458,11 @@ static struct da_pool_mount g_pool_mounts[DA_POOL_MOUNTS];
+ 
+ /* The mount helper's list of the pools it imported (zfs-mount, zfs.fs). */
+ #define DA_POOL_STATE	"/var/run/diskarbitrationd.zfs"
++/*
++ * The same, from a live system's /init for the pool it has put on /Local.
++ * Not in /var/run, which launchctl empties before this daemon starts.
++ */
++#define DA_POOL_STATE_BOOT	"/var/db/diskarbitrationd.zfs"
+ 
+ static struct da_pool_mount *
+ pool_mount_free_slot(void)
+@@ -771,9 +776,15 @@ pool_state_next(FILE *fp, struct da_pool_line *line)
  		for (n = 0; n < 4 && (field[n] = strsep(&s, "\t")) != NULL &&
  		    field[n][0] != '\0'; n++)
  			;
@@ -77,3 +89,39 @@ index a43f57f..85491aa 100644
  			continue;
  		line->pool = field[1];
  		line->mountpoint = field[2];
+@@ -1051,7 +1062,7 @@ DAMountDisappeared(const struct da_disk *disk)
+  * daemon mounted pools that are still there, and the sweep exports some.
+  */
+ static void
+-pool_records_load(void)
++pool_records_load_from(const char *path)
+ {
+ 	struct da_pool_line line;
+ 	struct da_pool_mount *rec;
+@@ -1067,10 +1078,10 @@ pool_records_load(void)
+ 		    rec->id, pool, sizeof(pool)) != 0)
+ 			rec->state = DA_POOL_FREE;
+ 	}
+-	fp = fopen(DA_POOL_STATE, "re");
++	fp = fopen(path, "re");
+ 	if (fp == NULL) {
+ 		if (errno != ENOENT)
+-			DALog("DA-MOUNT: cannot read %s: %s", DA_POOL_STATE,
++			DALog("DA-MOUNT: cannot read %s: %s", path,
+ 			    strerror(errno));
+ 		return;
+ 	}
+@@ -1105,6 +1116,13 @@ pool_records_load(void)
+ 	(void)fclose(fp);
+ }
+ 
++static void
++pool_records_load(void)
++{
++	pool_records_load_from(DA_POOL_STATE_BOOT);
++	pool_records_load_from(DA_POOL_STATE);
++}
++
+ static void
+ sweep_done(int status, const char *output, void *context __unused)
+ {

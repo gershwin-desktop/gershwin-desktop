@@ -921,10 +921,11 @@ attach_local() {
 
 # A mounted pool doesn't say which disk it is on. Tell diskarbitrationd, or it
 # would try to mount it again, and Filer report that it can't be read.
+# Not in /var/run, which launchctl empties before the daemon starts.
 tell_pool() {
 	guid=$(echo "$label" | awk '$1 == "pool_guid:" { print $2; exit }')
 	(umask 077; printf '%s\t%s\t/Local\t/dev/%s\n' "$guid" "$pool" \
-	    "$part" >/var/run/diskarbitrationd.zfs)
+	    "$part" >/var/db/diskarbitrationd.zfs)
 }
 
 # The computer may have been switched off while it was in use.
