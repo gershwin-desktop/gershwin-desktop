@@ -628,8 +628,113 @@ mount -t devfs devfs /rofs/dev
 
 # Its "vfs.pivot: ... -> ..." line is progress (verbose only); errors still print.
 if [ -n "$VERBOSE" ]; then sysctl vfs.pivot=/rofs; else sysctl vfs.pivot=/rofs >/dev/null; fi
-vlog "pivot complete; exec launchd"
+vlog "pivot complete"
 unset LD_LIBRARY_PATH
+
+# When the ISO was started from a file on a disk (the loader's isoboot), the
+# partition that file is on becomes /Local, instead of the folder in RAM: what
+# users keep there is still there the next time. It is found by where the
+# running image is on the disk, never by a name or a label, so that it is not
+# the one of another such disk. It has to be made for this, with the contents
+# of a /Local at its top: then the image is in Library/Boot/Images. In any doubt, or if it can't be written to, /Local stays
+# the one of the image, in RAM.
+mount_local() {
+	[ "$(sysctl -n kern.geom.nbiso.disk 2>/dev/null)" ] || return 0
+	# Once all disks are there: is one an exact copy, and may be the one?
+	n=0
+	while [ "$(sysctl -n vfs.root_mount_hold)" ] && [ $n -lt 15 ]; do
+		sleep 1; n=$((n + 1))
+	done
+	sysctl -n kern.geom.conftxt >/dev/null	# waits until all were looked at
+	twin=$(sysctl -n kern.geom.nbiso.twin) || return 0
+	if [ "$twin" ]; then
+		echo "[init] $twin is a copy of this disk: /Local stays in RAM"
+		return 0
+	fi
+	# The partition of that disk which has the image's first byte; the
+	# innermost one, or the disk if it has none.
+	part=$(sysctl -n kern.geom.conftxt | awk \
+	    -v disk="$(sysctl -n kern.geom.nbiso.disk)" \
+	    -v at="$(sysctl -n kern.geom.nbiso.offset)" '
+	    on && $1 <= top { on = 0 }
+	    $3 == disk { on = 1; top = $1; base[top] = 0; found = $3; next }
+	    on && $2 == "PART" && index($3, disk) == 1 {
+		for (i = 5; i < NF; i++)
+			if ($i == "o")
+				base[$1] = base[$1 - 1] + $(i + 1)
+		if (at + 0 >= base[$1] && at - base[$1] < $4 + 0)
+			found = $3
+	    }
+	    END { print found }')
+	[ -c "/dev/$part" ] || return 0
+	type=$(fstyp -u "/dev/$part" 2>/dev/null) || return 0
+	dir=$(mktemp -d /tmp/local.XXXXXX) || return 0
+	if attach_local ro "$dir"; then
+		ours=; [ -d "$dir/Library/Boot/Images" ] && ours=1
+		umount "$dir"
+		[ -z "$pool" ] || zpool export "$pool"
+		if [ "$ours" ] && check_local && attach_local rw "$dir"; then
+			if touch "$dir/.writable" && rm "$dir/.writable" &&
+			    fill_local "$dir" && umount "$dir" &&
+			    { [ "$type" = zfs ] || attach_local rw /Local; } &&
+			    { [ "$type" != zfs ] || mount -t zfs "$pool" /Local; }
+			then
+				vlog "/Local is $part ($type)"
+			else
+				echo "[init] can't write to $part: /Local stays in RAM"
+				umount "$dir" 2>/dev/null
+				[ -z "$pool" ] || zpool export "$pool"
+			fi
+		fi
+	fi
+	rmdir "$dir" 2>/dev/null
+}
+
+# attach_local ro|rw DIRECTORY: mount $part there. Sets pool for ZFS.
+attach_local() {
+	pool=
+	case $type in
+	ufs)	mount -t ufs -o "$1,noatime" "/dev/$part" "$2" ;;
+	zfs)	label=$(zdb -l "/dev/$part") || return 1
+		# A pool of this one partition only.
+		case $label in *"type: 'mirror'"*|*"type: 'raidz'"*) return 1;; esac
+		case $label in *"vdev_children: 1"*) ;; *) return 1 ;; esac
+		name=$(echo "$label" |
+		    sed -n "s/^    name: '\(.*\)'\$/\1/p" | head -1)
+		[ -n "$name" ] || return 1
+		ro=off; [ "$1" = ro ] && ro=on
+		zpool import -f -N -d "/dev/$part" -o cachefile=none \
+		    -o readonly=$ro "$name" || return 1
+		pool=$name
+		mount -t zfs "$pool" "$2" && return 0
+		zpool export "$pool"; pool=
+		return 1 ;;
+	# FAT and exFAT have no owners: root's files and the user's would be the
+	# same, and the login window rejects its settings there.
+	*)	return 1 ;;
+	esac
+}
+
+# The computer may have been switched off while it was in use.
+check_local() {
+	[ "$type" = ufs ] || return 0
+	fsck_ffs -p "/dev/$part" >/dev/null 2>&1 && return 0
+	echo "[init] $part has errors: /Local stays in RAM"
+	return 1
+}
+
+# The first time, give it what the image has in /Local: its users and the
+# folders. The list of users comes last, as it tells that the rest is there.
+fill_local() {
+	users=Library/DirectoryServices/Users.plist
+	[ ! -e "$1/$users" ] || return 0
+	tar -C /Local --numeric-owner --exclude "./$users" -cf - . |
+	    tar -C "$1" -xpkf - --numeric-owner || return 1
+	cp -p "/Local/$users" "$1/$users.new" && sync && mv "$1/$users.new" "$1/$users"
+}
+if [ -n "$VERBOSE" ]; then mount_local; else mount_local 2>/dev/null; fi
+
+vlog "exec launchd"
 # Hand launchd no open console: otherwise launchd and every job without its own
 # log path inherit the console as stdio and write over the splash. launchd
 # opens the console itself on verbose boots (nextbsd/nextbsd#599).
