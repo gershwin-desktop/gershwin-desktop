@@ -567,6 +567,19 @@ chown -R 0:0 "$ROOTFS/System/Library/LaunchDaemons"
 echo "==> asserting base packages survived the build"
 assert_pkgs_installed "$BASE_PKGS"
 
+# FIXME: Remove once the isoboot loader is upstreamed (then the NextBSD packages
+# have it). Replace the loader for UEFI, its Lua files and its pictures with the
+# one that can also start ISO files from a disk. The ISO itself, the systems
+# installed from it and the disks that InstallationAssistant makes for ISO files
+# all get it from here. The BIOS loaders are not in the archive, and stay.
+if [ "$ARCH" = amd64 ]; then
+    echo "==> replacing the loader with the isoboot one"
+    fetch -o "$WORK/loader.tgz" "https://github.com/probonopd/nextbsd-freebsd-compat/releases/download/isoboot-test/nextbsd-loader-amd64.tar.gz"
+    tar -C "$ROOTFS" -xUof "$WORK/loader.tgz" boot
+    grep -q 'isoboot\.default' "$ROOTFS/boot/lua/iso.lua" || { echo "ERROR: that loader does not start ISO files" >&2; exit 1; }
+    rm "$WORK/loader.tgz"
+fi
+
 # The build's qemu-user binary must not end up on the media.
 if [ -n "$XTOOLS" ]; then
     xtools_qemu_leave
