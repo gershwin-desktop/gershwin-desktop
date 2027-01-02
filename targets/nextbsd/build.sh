@@ -441,29 +441,38 @@ fi
 [ -d "$ROOTFS/System/Library" ] || { echo "ERROR: /System was not produced" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
-# FIXME: remove once probonopd/nextbsd-userland zfs-automount-wip is merged upstream
+# FIXME: remove once probonopd/nextbsd-userland zfs-automount-wip and
+# cf-runloop-no-spin are merged upstream
 #
-# Temporary overlay: ZFS pools on removable media are mounted under /Volumes.
-# The NextBSD packages don't have this yet, so the parts of NextBSD-userland
-# that the branch changes are built from it and put over the package's files:
-# diskarbitrationd, libDiskArbitration, fsutil and the zfs.fs bundle.
-#   branch:   https://github.com/probonopd/nextbsd-userland zfs-automount-wip
+# Temporary overlay of what the NextBSD packages don't have yet. The parts of
+# NextBSD-userland that two branches change are built from them and put over
+# the package's files:
+#   zfs-automount-wip    ZFS pools on removable media are mounted under
+#                        /Volumes: diskarbitrationd, libDiskArbitration, fsutil
+#                        and the zfs.fs bundle.
+#   cf-runloop-no-spin   CFRunLoop sleeps while it waits, instead of keeping a
+#                        processor busy: libCoreFoundation.
+#   branches: https://github.com/probonopd/nextbsd-userland
 #   upstream: https://github.com/nextbsd/nextbsd-userland
-# It is pinned to a commit, so that the image does not change with the branch.
+# Each is pinned to a commit, so that the image does not change with the branch.
 # Installed after the last package, which could overwrite it, and after the
 # base snapshot is saved, which must not contain it. Only in the amd64 image of
 # the dev channel (the nextbsd-dev release).
 #
-# To remove it, once NextBSD-userland in $PKG_REPO_URL is built with the merged
-# branch: delete this block up to "end of FIXME", and userland-overlay.sh. The
-# build stops with an error when the package brings zfs.fs itself.
+# To remove it, once NextBSD-userland in $PKG_REPO_URL is built with both merged
+# branches: delete this block up to "end of FIXME", and userland-overlay.sh. The
+# build stops with an error when the package brings zfs.fs itself. Nothing tells
+# when the package has the other branch. If that is merged first, delete
+# NEXTBSD_USERLAND_CF_REF here, and in userland-overlay.sh all about CF.
 # ---------------------------------------------------------------------------
 if [ "$CHANNEL" = dev ] && [ -z "$BOARD" ] && [ "$ARCH" = amd64 ]; then
     NEXTBSD_USERLAND_REPO=https://github.com/probonopd/nextbsd-userland
     NEXTBSD_USERLAND_REF=caf6471891f65e5ae02bcb820ead2f1d93662853
-    echo "==> temporary overlay: nextbsd-userland $NEXTBSD_USERLAND_REF"
+    NEXTBSD_USERLAND_CF_REF=7e8e7c2e1259183c8aec0ba79aa4b649ab0d5b76
+    echo "==> temporary overlay: nextbsd-userland $NEXTBSD_USERLAND_REF, CoreFoundation $NEXTBSD_USERLAND_CF_REF"
     sh "$CWD/userland-overlay.sh" "$NEXTBSD_USERLAND_REPO" \
-        "$NEXTBSD_USERLAND_REF" "$ROOTFS" "$WORK/userland-overlay"
+        "$NEXTBSD_USERLAND_REF" "$NEXTBSD_USERLAND_CF_REF" \
+        "$ROOTFS" "$WORK/userland-overlay"
 fi
 # end of FIXME
 
