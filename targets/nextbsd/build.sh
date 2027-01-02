@@ -771,6 +771,10 @@ vlog "Gershwin/NextBSD live root: assembling overlay"
 # find disks: wait here, retrying until the label's volume mounts and holds
 # rootfs.uzip.
 MEDIA=/dev/iso9660/GERSHWIN
+# Started from a file (the loader's isoboot)? Then only from that one: another
+# disk, or what is left of an image once written to this one, may have the same
+# label. The loader adds the module with this sysctl only then.
+sysctl -n kern.geom.nbiso.disk >/dev/null 2>&1 && MEDIA=/dev/nbiso
 MEDIA_WAIT=60
 find_media() {
 	n=0
@@ -788,7 +792,7 @@ find_media() {
 # the console, instead of going on into an empty root and panicking with
 # "Going nowhere without my init!". Exiting the shell looks again.
 until find_media; do
-	echo "[init] Gershwin install media not found: no cd9660 volume labelled GERSHWIN with rootfs.uzip on it."
+	echo "[init] Gershwin install media not found: no $MEDIA with rootfs.uzip on it."
 	echo "[init] labels: $(ls /dev/iso9660 2>/dev/null) | disks: $(sysctl -n kern.disks 2>/dev/null)"
 	echo "[init] Connect the Gershwin media, then exit this shell (^D) to look again."
 	/bin/sh </dev/console >/dev/console 2>&1
