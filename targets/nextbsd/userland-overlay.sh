@@ -6,7 +6,8 @@
 #
 # userland-overlay.sh -- FIXME: remove once zfs-automount-wip and
 # cf-runloop-no-spin of probonopd/nextbsd-userland are merged upstream (see
-# where build.sh calls this).
+# where build.sh calls this). PR for cf-runloop-no-spin:
+# https://github.com/nextbsd/nextbsd-userland/pull/811
 #
 # Builds what those branches change in NextBSD-userland, and installs it over
 # the package's files in the rootfs. From zfs-automount-wip: diskarbitrationd,

@@ -454,6 +454,7 @@ fi
 #                        processor busy: libCoreFoundation.
 #   branches: https://github.com/probonopd/nextbsd-userland
 #   upstream: https://github.com/nextbsd/nextbsd-userland
+#   PR for cf-runloop-no-spin: https://github.com/nextbsd/nextbsd-userland/pull/811
 # Each is pinned to a commit, so that the image does not change with the branch.
 # Installed after the last package, which could overwrite it, and after the
 # base snapshot is saved, which must not contain it. Only in the amd64 image of
